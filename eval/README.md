@@ -39,6 +39,9 @@ python eval/compare.py ~/eval/results/v0-A.json ~/eval/results/v0-B.json
 - **법인등록번호**: 평가셋 `ignore` 구간과 겹치는 예측은 정밀도 계산에서 제외 (맞음도 틀림도 아님)
 - 목표: 정규식 항목(RRN·PHONE·EMAIL·ACCOUNT) 재현율 ≥ 0.98, NAME·ADDRESS ≥ 0.85
 
+결과에는 평가셋 파일의 **sha256**이 기록됩니다. 확정본(eval-v1)의 sha256과 같아야 그 점수를 보고에 씁니다.
+`/mask` 실패, 예측 누락, 모양이 잘못된 예측(위치가 글자 수를 넘는 등)이 있으면 경고를 내고 **종료 코드 1**로 끝납니다. 이때 점수는 그대로 믿지 않습니다.
+
 오류 유형: `miss`(못 찾음), `partial`(일부만 덮음), `wrong_type`(다른 종류로 가림), `false_pos`(정답 아닌 곳을 가림), `fp_type`(다른 종류 정답 자리를 이 종류로 가림).
 
 ## 공유 규칙

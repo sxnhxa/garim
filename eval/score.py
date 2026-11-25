@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -131,12 +132,33 @@ def summarize(stats):
     return rows
 
 
+def valid_pred(e, n):
+    """예측 하나가 올바른 모양인가: 알려진 type, 0 <= start < end <= 글자 수."""
+    try:
+        return e["type"] in TYPES and 0 <= e["start"] < e["end"] <= n
+    except (KeyError, TypeError):
+        return False
+
+
 def score_all(docs, preds):
-    """docs: 평가셋 문서 목록, preds: {id: entities}. 결과 dict 반환."""
+    """docs: 평가셋 문서 목록, preds: {id: entities}. 결과 dict 반환.
+
+    예측이 없는 문서(missing)와 모양이 잘못된 예측(invalid)은 따로 세어 경고한다.
+    잘못된 예측은 채점에서 빼고, 예측이 없는 문서는 '아무것도 못 가림'으로 채점한다.
+    """
     total = defaultdict(Counter)
-    errors = []
+    errors, missing, invalid = [], [], []
     for d in docs:
-        st, errs = score_doc(d["entities"], preds.get(d["id"], []), d.get("ignore", []))
+        if d["id"] not in preds:
+            missing.append(d["id"])
+        n = len(d["text"]) if "text" in d else float("inf")
+        pred = []
+        for e in preds.get(d["id"], []):
+            if valid_pred(e, n):
+                pred.append(e)
+            else:
+                invalid.append({"id": d["id"], "pred": e})
+        st, errs = score_doc(d["entities"], pred, d.get("ignore", []))
         for t, c in st.items():
             total[t].update(c)
             total["ALL"].update(c)
@@ -145,7 +167,8 @@ def score_all(docs, preds):
     by_type = defaultdict(dict)
     for (t, k), n in sorted(kinds.items()):
         by_type[t][k] = n
-    return {"scores": summarize(total), "error_counts": dict(by_type), "errors": errors}
+    return {"scores": summarize(total), "error_counts": dict(by_type), "errors": errors,
+            "missing_pred": missing, "invalid_pred": invalid}
 
 
 # ---------------------------------------------------------------- 입출력
@@ -167,6 +190,8 @@ def http_json(url, body=None, timeout=30):
             return e.code, json.loads(e.read().decode("utf-8"))
         except ValueError:
             return e.code, {}
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return 0, {"error": {"code": "CONNECTION_ERROR"}}  # 서버 꺼짐·시간 초과·응답 깨짐
 
 
 def check_api(api, allow_remote):
@@ -177,26 +202,25 @@ def check_api(api, allow_remote):
             "로컬 모드(S3_BUCKET 비움)로 띄운 API로 채점하세요. 꼭 필요하면 --allow-remote."
         )
     for _ in range(30):  # 모델 적재 대기 (최대 약 60초)
-        try:
-            code, body = http_json(api.rstrip("/") + "/health", timeout=5)
-        except (urllib.error.URLError, OSError) as e:
-            sys.exit(f"[중단] {api}/health 연결 실패: {e}")
+        code, body = http_json(api.rstrip("/") + "/health", timeout=5)
+        if code == 0:
+            sys.exit(f"[중단] {api}/health 연결 실패 (API가 켜져 있나요?)")
         if code == 200:
             return body
         time.sleep(2)
     sys.exit("[중단] /health 가 60초 동안 200이 아닙니다 (모델 적재 중?)")
 
 
-def predict(api, docs):
+def predict(api, docs, retries=5, wait=2):
     """문서마다 /mask 호출. {id: entities}, model_version, latency 목록 반환."""
     url = api.rstrip("/") + "/mask"
     preds, versions, lat, failed = {}, Counter(), [], []
     for i, d in enumerate(docs, 1):
-        for attempt in range(5):
+        for _ in range(retries):
             code, body = http_json(url, {"text": d["text"]})
-            if code != 503:
+            if code not in (0, 503):  # 연결 실패·모델 적재 중이면 다시 시도
                 break
-            time.sleep(2)
+            time.sleep(wait)
         if code != 200 or body.get("status") != "SUCCESS":
             err = (body.get("error") or {}).get("code")
             failed.append({"id": d["id"], "http": code, "code": err})
@@ -235,7 +259,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     docs = read_jsonl(a.data)
-    meta = {"name": a.name or os.path.basename(a.data), "data": os.path.basename(a.data), "docs": len(docs)}
+    with open(os.path.expanduser(a.data), "rb") as f:
+        data_sha = hashlib.sha256(f.read()).hexdigest()
+    meta = {"name": a.name or os.path.basename(a.data), "data": os.path.basename(a.data),
+            "data_sha256": data_sha, "docs": len(docs)}
 
     if a.pred:
         preds = {r["id"]: r["entities"] for r in read_jsonl(a.pred)}
@@ -251,12 +278,20 @@ def main(argv=None):
             meta["latency_ms"] = {"p50": lat[len(lat) // 2], "p95": lat[min(len(lat) - 1, int(len(lat) * 0.95))]}
         if failed:
             print(f"[경고] /mask 실패 {len(failed)}건 (예측 없음으로 채점): {failed[:5]}", file=sys.stderr)
+        if set(versions) - {health.get("model_version")}:
+            print(f"[경고] /health 버전({health.get('model_version')})과 응답 버전{dict(versions)}이 다릅니다", file=sys.stderr)
         if a.save_pred:
             with open(a.save_pred, "w", encoding="utf-8") as f:
                 for d in docs:
                     f.write(json.dumps({"id": d["id"], "entities": preds[d["id"]]}, ensure_ascii=False) + "\n")
 
     result = {"meta": meta, **score_all(docs, preds)}
+    print(f"평가셋 {meta['data']} sha256 {data_sha[:12]}… ({len(docs)}건)")
+    if a.pred:  # API로 받은 경우 실패분은 이미 빈 예측으로 들어 있음
+        if result["missing_pred"]:
+            print(f"[경고] 예측 파일에 없는 문서 {len(result['missing_pred'])}건 (못 가림으로 채점)", file=sys.stderr)
+    if result["invalid_pred"]:
+        print(f"[경고] 모양이 잘못된 예측 {len(result['invalid_pred'])}건은 채점에서 뺐습니다", file=sys.stderr)
     print_table(meta["name"], result["scores"])
     if result["error_counts"]:
         print("\n오류 유형:", json.dumps(result["error_counts"], ensure_ascii=False))
@@ -268,5 +303,12 @@ def main(argv=None):
     return result
 
 
+def has_problem(result):
+    """실패·누락·잘못된 예측이 있으면 True (점수를 그대로 믿으면 안 됨)."""
+    m = result["meta"]
+    missing = result["missing_pred"] if m.get("source") == "pred-file" else []
+    return bool(m.get("failed") or missing or result["invalid_pred"])
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(1 if has_problem(main()) else 0)

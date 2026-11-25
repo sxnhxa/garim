@@ -89,5 +89,26 @@ class TestSummary(unittest.TestCase):
         self.assertEqual(r["error_counts"]["PHONE"], {"miss": 1})
 
 
+class TestRobustness(unittest.TestCase):
+    def test_missing_prediction_reported(self):
+        docs = [{"id": "x1", "text": "가" * 10, "entities": [E("NAME", 0, 3)], "ignore": []}]
+        r = score_all(docs, {})
+        self.assertEqual(r["missing_pred"], ["x1"])
+        self.assertEqual(r["scores"]["NAME"]["recall"], 0.0)
+
+    def test_invalid_prediction_excluded(self):
+        docs = [{"id": "x1", "text": "가" * 10, "entities": [], "ignore": []}]
+        bad = [E("PHONE", 8, 4), E("PHONE", 5, 99), E("CAR", 0, 2), {"type": "NAME"}]
+        r = score_all(docs, {"x1": bad})
+        self.assertEqual(len(r["invalid_pred"]), 4)
+        self.assertEqual(r["scores"]["ALL"]["pred"], 0)
+
+    def test_connection_error_does_not_crash(self):
+        from score import predict
+        preds, _, _, failed = predict("http://127.0.0.1:9", [{"id": "x1", "text": "가나다"}], retries=1, wait=0)
+        self.assertEqual(preds, {"x1": []})
+        self.assertEqual(failed[0]["code"], "CONNECTION_ERROR")
+
+
 if __name__ == "__main__":
     unittest.main()
