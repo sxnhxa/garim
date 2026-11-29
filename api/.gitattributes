@@ -1,0 +1,2 @@
+# S3 models/pii-ner/v1/SHA256SUMS와 같은 바이트로 둔다(윈도우 autocrlf가 CRLF로 바꾸지 않게)
+model-v1.sha256 -text
