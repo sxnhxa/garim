@@ -4,7 +4,10 @@
     {
       "Sid": "ReadWriteEvalSets",
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject"
+      ],
       "Resource": [
         "arn:aws:s3:::${S3_BUCKET}/eval/*",
         "arn:aws:s3:::${S3_BUCKET}/eval-hand/*"
@@ -16,8 +19,20 @@
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::${S3_BUCKET}",
       "Condition": {
-        "StringLike": { "s3:prefix": ["eval/*", "eval-hand/*"] }
+        "StringLike": {
+          "s3:prefix": [
+            "eval/*",
+            "eval-hand/*",
+            "models/pii-ner/*"
+          ]
+        }
       }
+    },
+    {
+      "Sid": "ReadModelsForLocalScoring",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::${S3_BUCKET}/models/pii-ner/*"
     }
   ]
 }

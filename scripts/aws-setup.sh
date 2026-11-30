@@ -137,6 +137,6 @@ ensure_role "$TASK_ROLE" infra/policies/task-role.json \
 
 say "완료"
 echo "액세스 키는 콘솔 IAM > 사용자 > 보안 자격 증명에서 직접 발급하세요."
-echo "  ${TRAIN_USER} → 강선우 (Colab Secrets에만 저장)"
+echo "  ${TRAIN_USER} → 강선우 (Kaggle Secrets에만 저장)"
 echo "  ${EVAL_USER} → 윤경화"
 echo "  ${API_DEV_USER} → 강선우 (로컬 .env/프로필에만 저장)"
