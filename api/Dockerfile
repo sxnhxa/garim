@@ -29,4 +29,5 @@ RUN useradd --system --uid 10001 --create-home garim
 USER garim
 EXPOSE 8000
 # `uvicorn app.main:app` CLI로 띄운다. 파이썬에서 uvicorn.run(app)을 부르면 접속 로그(쿼리 포함)가 다시 켜진다
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# keep-alive는 ALB 유휴 제한(기본 60초) + 5초. uvicorn 기본 5초면 uvicorn이 먼저 닫은 연결로 ALB가 요청을 보내 502가 난다
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-keep-alive", "65"]

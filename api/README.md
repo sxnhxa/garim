@@ -9,6 +9,7 @@ FastAPI 마스킹 서버 (담당: 강선우)
 - `model-v1.sha256` — v1 모델 파일 sha256 목록. S3 `models/pii-ner/v1/SHA256SUMS`와 같은 바이트
 - `Dockerfile`, `requirements-ner.txt` — v1 이미지(CPU 전용 PyTorch). `constraints-ner.txt` = 이미지에 깔리는 간접 의존성까지 전부 고정한 판
 - `tests/` — 가짜 데이터로만 테스트
+- `loadtest/` — locust 부하 테스트(Faker 가짜 문장만). 이미지에는 안 들어간다(아래 "부하 테스트")
 - 422 오류 핸들러는 FastAPI 기본값을 쓰지 않고 **입력 원문을 응답·로그에서 제거**
 - 모델 파일은 git에 올리지 않는다. docker build 전에 S3 `models/pii-ner/v1/`에서 받아 두면 이미지에 들어간다(아래 "Docker")
 
@@ -29,7 +30,8 @@ uvicorn app.main:app --port 8000 --no-access-log
 ```
 
 - 서버는 꼭 `uvicorn app.main:app` 명령으로 띄운다(Dockerfile을 만들 때 CMD도 이 형식으로). 파이썬 안에서 `from app.main import app` 뒤 `uvicorn.run(app)`을 부르면 uvicorn 접속 로그가 다시 켜지는데, 이 로그는 주소를 쿼리까지 그대로 찍는다.
-- 지금은 `S3_BUCKET`이 비어 있는 **로컬 모드만** 있다. S3·DynamoDB 저장, 409 중복 검사, `/results` 조회는 배포 주에 붙인다(그 전까지 `/results`는 항상 404).
+- `S3_BUCKET`이 비어 있으면 로컬 모드(명세 0절)다. 저장·409 중복 검사를 건너뛰고 `/results`는 항상 404. `API_KEY`가 비어 있으면 키 검사도 하지 않는다. 테스트(`conftest.py`)는 둘 다 끈 채로 돈다.
+- 저장을 켜서 띄울 때(`garim-api-dev` 키 = 작업 역할과 같은 권한): `S3_BUCKET=<버킷> AWS_PROFILE=garim-dev uvicorn app.main:app --port 8000 --no-access-log`. 성공한 요청마다 DynamoDB `garim-requests`에 한 줄, S3 `masked/<UTC 날짜>/<request_id>.txt`에 마스킹본이 남는다. 이 키에는 삭제 권한이 없어서 테스트 기록이 남으니 가짜 문장만 보낸다.
 
 v1을 로컬에서 띄울 때(윈도우는 PyPI torch가 CPU 판이라 그대로 깔린다. 리눅스는 Dockerfile처럼 CPU 판 torch를 먼저 깐다):
 
@@ -57,6 +59,11 @@ MODEL_VERSION=v1 uvicorn app.main:app --port 8000 --no-access-log
 ### ECS·Fargate에 올릴 때 (승하)
 
 - 컨테이너 포트 8000. 이미지에 `MODEL_VERSION=v1`, `MODEL_DIR`, `OMP_NUM_THREADS=1`이 들어 있다. 2 vCPU로 올리면 Task Definition에서 `OMP_NUM_THREADS=2`로 바꾼다.
+- Task Definition에 넣을 것: 환경 변수 `S3_BUCKET`, `DDB_TABLE`(기본 `garim-requests`), `AWS_REGION`(기본 `ap-northeast-2`), 비밀 `API_KEY`(SSM Parameter Store SecureString → `secrets`의 `valueFrom`). 선택 `MAX_QUEUE`(기본 6).
+  - ECS 위에서(`ECS_CONTAINER_METADATA_URI_V4`가 있으면) `S3_BUCKET`이나 `API_KEY`가 비어 있으면 서버가 뜨지 않는다(종료 코드 1, "ECS에서는 S3_BUCKET과 API_KEY가 둘 다 있어야 합니다."). 설정 하나를 빠뜨리면 저장이나 인증이 소리 없이 꺼진 채 정상 응답하게 되는 걸 막는다.
+  - AWS 호출은 연결 2초·읽기 5초, 최대 3번 시도. 실패하면 500 `INTERNAL_ERROR`(로그 `exception`에 `ClientError` 등 클래스 이름만).
+- CMD에 `--timeout-keep-alive 65`가 들어 있다. ALB 유휴 제한(기본 60초)보다 길어야 uvicorn이 먼저 닫은 연결로 ALB가 요청을 보내는 502가 안 난다. ALB 유휴 제한을 바꾸면 이 값도 +5초로 바꾼다. 로컬에서 같은 연결로 10초 뒤 다시 보냈을 때 기본값(5초)은 끊기고 65초는 이어졌다.
+- 처리 중 1건 + 대기 `MAX_QUEUE`건을 넘는 `/mask`·`/mask/file` 요청은 본문을 읽기 전에 503 `SERVER_BUSY` + `Retry-After: 2`로 바로 돌려보낸다. 6은 (6+1) × 최악 8초 = 56초가 ALB 유휴 제한 60초 안에 들어오게 잡은 값이다(docs/cloud-ops-plan.md 2절). Fargate에서 최악 처리 시간을 다시 재서 맞춘다.
 - 서버가 먼저 뜨고 모델은 백그라운드로 적재한다. 적재 중 `/health`는 503 loading, `/mask`는 503 `MODEL_NOT_READY`.
   - `docker run --cpus=1 --memory=2g` 실측 적재 4.3초. 컨테이너 헬스 체크 예: `CMD-SHELL, python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"`(503이면 실패로 끝남), startPeriod 60초 이상.
 - 적재에 실패하면(파일 sha256 불일치 등) `{"event": "MODEL_LOAD_FAILED", "exception": ..., "message": ...}` 한 줄을 남기고 종료 코드 1로 끝난다. 성공하면 `{"event": "MODEL_LOADED", "model_sha256": ..., "load_ms": ...}`. 두 줄 다 `status` 필드가 없어서 success/error 지표 필터에 안 잡힌다.
@@ -70,13 +77,35 @@ MODEL_VERSION=v1 uvicorn app.main:app --port 8000 --no-access-log
 - 추론은 전용 스레드 하나에서 한 번에 하나씩 한다. 동시에 여러 건 돌리거나 요청 스레드마다 번갈아 돌리면 메모리가 2GB를 넘어 컨테이너가 죽었다(OOMKilled, 이때는 요청 로그도 안 남는다). 동시에 들어온 요청은 순서를 기다리고, 그 시간도 `latency_ms`에 들어간다. `/health`는 기다리지 않는다.
 - 로그에서 JSON이 아닌 줄은 uvicorn 안내·경고 줄뿐이다(시작·종료, "Invalid HTTP request received.", WebSocket 업그레이드 요청을 받았을 때의 "Unsupported upgrade request." 등). 입력은 안 섞이고 `status` 필드가 없어 지표 필터에 안 걸린다.
 - Task Definition에 `initProcessEnabled: true`를 켠다(로컬은 `docker run --init`). uvicorn이 PID 1이면 시작 직후 약 1초 안에 온 종료 신호(SIGTERM)를 놓쳐 stopTimeout까지 기다렸다가 강제 종료된다.
-- 종료 신호를 받으면 처리 중·대기 중 요청을 다 끝내고 내려간다. 5,000자 요청이 4건 넘게 줄 서 있으면 기본 stopTimeout 30초를 넘어 강제 종료될 수 있다.
+- 종료 신호를 받으면 처리 중·대기 중 요청을 다 끝내고 내려간다. 5,000자 요청이 4건 넘게 줄 서 있으면 기본 stopTimeout 30초를 넘어 강제 종료될 수 있다. 줄은 최대 `MAX_QUEUE`+1건이라 stopTimeout을 (`MAX_QUEUE`+1) × 최악 처리 시간 이상으로 두면 된다(Fargate 최대 120초).
+
+### 부하 테스트
+
+`loadtest/locustfile.py`는 Faker 가짜 문장(300·1,000·5,000자를 같은 비율로)만 `/mask`로 보낸다. `SERVER_BUSY`는 실패로 따로 세고 `Retry-After`만큼 기다린 뒤 다음 요청을 보낸다.
+
+```bash
+python -m venv .venv-load && .venv-load/Scripts/pip install -r api/loadtest/requirements.txt   # 리눅스·맥은 .venv-load/bin/
+GARIM_API_KEY=<키> .venv-load/Scripts/locust -f api/loadtest/locustfile.py --host http://<주소> --headless -u 20 -r 2 -t 90s --csv out/run
+```
+
+12/2 로컬 실측(`docker run --cpus=1 --memory=2g --memory-swap=2g`, 로컬 모드, locust도 같은 PC. 응답 시간은 locust 기준이라 위 `latency_ms` 표보다 길다):
+
+| 동시 사용자 · 90초 | 성공 | 성공 응답 시간 | `SERVER_BUSY` |
+| --- | --- | --- | --- |
+| 1명 (60초) | 22건 | 300자 0.19초 · 1,000자 1.0초 · 5,000자 4.6초 | 0 |
+| 20명, `MAX_QUEUE`=6 | 48건 | p95 12~15초, 최대 20초 | 339건 (중간값 3ms에 거절) |
+| 20명, 대기 상한 없음 | 46건 | 중간값 33초, 최대 45초(시간이 갈수록 늘어남) | 0 |
+
+- 태스크 1개가 처리하는 양은 대기 상한과 상관없이 초당 약 0.5건이다. 늘리려면 태스크 수를 늘려야 한다(오토스케일링).
+- 대기 상한이 없으면 줄이 계속 길어져 곧 ALB 유휴 제한 60초를 넘는다(504). 상한이 있으면 받은 요청은 정해진 시간 안에 끝나고 나머지는 바로 거절된다.
+- 20명 부하 중에도 `/health` 80번이 전부 200, 최대 0.05초였다. 메모리 최대 538MB, OOM 없음.
 
 ### 채점할 때 (경화)
 
 - `/health`가 200(`"model_loaded": true`)이 된 다음에 보낸다. 적재 중에는 503 `MODEL_NOT_READY`다.
 - 200이 아닌 응답은 빈 예측으로 세지 말고 다시 보낸다. 응답의 `model_version`이 채점하려는 버전인지 확인한다(`MODEL_VERSION`을 빈 값으로 두면 v0으로 뜬다).
 - 요청은 하나씩 보내도 된다(서버도 하나씩 처리한다). 5,000자 가까운 글은 1 vCPU에서 최대 8초쯤 걸리니 timeout은 60초 이상.
+- 로컬에서 띄우면 `API_KEY`·`S3_BUCKET`이 비어 있어 키 없이 보내고 아무것도 저장되지 않는다. 503 `SERVER_BUSY`가 오면 `Retry-After`초 뒤 다시 보낸다(하나씩 보내면 안 생긴다).
 
 ## 명세(docs/api-spec.md)와 다르거나 명세에 없는 동작
 
@@ -88,7 +117,12 @@ MODEL_VERSION=v1 uvicorn app.main:app --port 8000 --no-access-log
 - `/results/{id}`는 로컬 모드에서도 id가 UUID v4가 아니면 404가 아니라 422 `INVALID_REQUEST_ID`다(명세 3절 "항상 404"와 다름).
 - `/mask/file`에서 파일 칸이 빠지는 등 형식이 틀리면 422 `INVALID_REQUEST`다(명세 2절 오류 목록에는 없고 5절 표에는 있음).
 - `/mask/file`에 `request_id`를 빈 글자로 보내면 안 보낸 것으로 보고 서버가 새 id를 만든다(JSON `/mask`의 `""`는 422 `INVALID_REQUEST_ID`).
-- FastAPI 기본 문서 페이지 `/docs`·`/openapi.json`이 열려 있다. 요청 로그에는 남기지 않는다.
+- FastAPI 기본 문서 페이지 `/docs`·`/openapi.json`이 열려 있다(`API_KEY`가 있으면 이것도 키가 필요하다). 요청 로그에는 남기지 않는다.
+- (명세 v0.3 초안) `API_KEY`가 있으면 `/health`를 뺀 모든 주소에 `X-API-Key` 헤더가 필요하다. 없거나 틀리면 401 `INVALID_API_KEY`. 없는 주소도 404가 아니라 401이다.
+- (명세 v0.3 초안) 503 `SERVER_BUSY` + `Retry-After: 2`(위 "ECS·Fargate에 올릴 때").
+- 401 `INVALID_API_KEY`·503 `SERVER_BUSY`는 본문을 읽기 전에 거절해서 응답 `request_id`가 보낸 값이 아니라 서버가 새로 만든 값이다. 요청 로그의 `endpoint`는 null이다(라우터에 닿기 전이라 경로 모양을 모른다).
+- S3 마스킹본 경로의 날짜는 UTC(`created_at`과 같은 기준)다. 한국 시각 오전 9시 전 요청은 전날 날짜 폴더에 들어간다.
+- DynamoDB에 먼저 쓰고(조건부 쓰기로 request_id 차지) 그다음 S3에 쓴다. S3 쓰기만 실패하면 500이고 기록은 남아서 `/results`의 `masked_text`가 null이다. 작업 역할에 DeleteItem이 없어 되돌리지 않는다.
 - 404·405 오류 코드는 `NOT_FOUND`·`METHOD_NOT_ALLOWED`다(명세 코드표에 없어서 HTTP 상태 이름을 씀).
 - 주소 끝 슬래시(`/mask/`)는 다른 주소로 넘기지 않고 404다.
 - `/health`는 성공 요청과 v1 적재 중 503 loading에 요청 로그를 남기지 않는다(ECS 헬스 체크가 로그와 지표를 덮지 않게). `/health`로 온 다른 오류(405 등)는 남긴다.

@@ -6,3 +6,6 @@ python-multipart==0.0.34
 starlette==1.10.0
 pydantic==2.14.4
 h11==0.16.0
+# S3·DynamoDB 저장(S3_BUCKET이 있을 때만 씀). botocore가 실제 호출을 하니 같이 고정한다
+boto3==1.44.16
+botocore==1.44.16
