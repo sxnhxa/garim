@@ -1,14 +1,13 @@
-# GARIM API 명세 (v0.3 초안)
+# GARIM API 명세 (v0.3)
 
-> 작성: 김승하 · 리뷰: 강선우, 윤경화 · 확정 11/24
-> v0.3 초안: 강선우 12/2 (인증·과부하 거절, docs/cloud-ops-plan.md #29). 김승하 확정 전
+> 작성: 김승하 · 리뷰: 강선우, 윤경화 · v0.2 확정 11/24 · **v0.3 확정 12/2** (초안 강선우, 인증·과부하 거절, docs/cloud-ops-plan.md #29)
 > 이 문서가 API·UI·채점 스크립트의 공통 기준입니다. 형식을 바꾸려면 이 문서를 먼저 PR로 고칩니다.
 
 ## 0. 공통
 
 | 항목 | 내용 |
 | --- | --- |
-| Base URL | 로컬 `http://localhost:8000` / 배포 `http://<ALB 주소>` (ALB 뒤에 Fargate 태스크 여러 개) |
+| Base URL | 로컬 `http://localhost:8000` / 배포 `http://<ALB 주소>` (ALB 뒤에 Fargate 태스크 여러 개). **HTTPS는 적용하지 않고** ALB 보안 그룹에서 팀원·교수님·발표장 IP만 허용합니다 (도메인이 없어 공인 인증서 발급 불가, 데모 기간 한계로 명시) |
 | 인증 | `X-API-Key` 헤더. `/health`만 키 없이 받습니다(ALB 헬스 체크). 없거나 틀리면 401 `INVALID_API_KEY`. 키 값은 김승하가 직접 전달합니다(git·카톡 X). 로컬 모드에서 `API_KEY`를 비우면 검사하지 않습니다 |
 | 인코딩 | 요청·응답 모두 UTF-8 JSON (`/mask/file` 요청만 multipart) |
 | request_id | UUID v4 문자열. 요청에 넣으면 그 값을 쓰고, 없으면 서버가 만듭니다. **오류 응답에도 항상 포함**됩니다 (Logs Insights 검색용). 받은 값이 UUID v4가 아니면(`INVALID_REQUEST_ID`) 받은 값을 돌려주지 않고 **서버가 새로 만든 id**를 넣습니다. 401 `INVALID_API_KEY`·503 `SERVER_BUSY`는 본문을 읽기 전에 거절해서 응답 id가 서버가 새로 만든 값입니다 |
@@ -224,6 +223,15 @@ curl -X POST http://localhost:8000/mask/file -F "file=@contract.txt"
 | 503 | `SERVER_BUSY` | `/mask`·`/mask/file`이 처리 중 1건 + 대기 `MAX_QUEUE`건(기본 6)을 넘음. `Retry-After` 헤더(초) 뒤 다시 보냄 |
 | 500 | `INTERNAL_ERROR` | 처리 중 예외. 메시지에 예외 내용을 넣지 않음 |
 
+**API 서버가 아닌 곳에서 오는 응답은 이 형식이 아닙니다.** 클라이언트(UI·채점 스크립트)는 본문이 JSON이 아니어도 HTTP 상태 코드로 처리해야 합니다.
+
+| HTTP | 보내는 곳 | 상황 |
+| --- | --- | --- |
+| 403 | WAF | IP별 요청 횟수 제한을 넘음. 잠시 뒤 다시 보냄 |
+| 502 | ALB | 대상 Task 연결 실패 (Task 교체 중 등) |
+| 503 | ALB | 정상(healthy) 대상 Task가 하나도 없음 (본문이 JSON이 아니면 앱의 `MODEL_NOT_READY`·`SERVER_BUSY`와 구분) |
+| 504 | ALB | 응답이 ALB 유휴 제한(60초) 안에 오지 않음 |
+
 ---
 
 ## 6. 요청 로그 (CloudWatch)
@@ -279,7 +287,7 @@ curl -X POST http://localhost:8000/mask/file -F "file=@contract.txt"
 
 ## 변경 이력
 
-- **v0.3 초안 (12/2, 강선우)**: 인증(`X-API-Key`, 401 `INVALID_API_KEY`), 과부하 거절(503 `SERVER_BUSY` + `Retry-After`), Base URL을 ALB 주소로, S3 날짜는 UTC, ECS에서 `S3_BUCKET`·`API_KEY` 필수. 김승하 확정 전
+- **v0.3 (12/2 확정, 초안 강선우)**: 인증(`X-API-Key`, 401 `INVALID_API_KEY`), 과부하 거절(503 `SERVER_BUSY` + `Retry-After`), Base URL을 ALB 주소로(HTTP, IP 제한), S3 날짜는 UTC, ECS에서 `S3_BUCKET`·`API_KEY` 필수, ALB·WAF가 직접 내는 403·502·503·504는 JSON 형식이 아님(5절)
 - **v0.2.1 (11/28)**: `/mask/file` 디코딩 기준 명시 (`utf-8-sig`, 줄바꿈 유지). PR #23 리뷰에서 UI 강조 위치가 어긋날 수 있는 문제 발견
 - **v0.2 (11/24 확정)**: PR #2 리뷰 반영. 리뷰 항목 4개 결정(422 미기록, 파일 5,000자 제한, `entities` 항상 포함, 정규식 우선 + 겹친 부분만 잘라냄), 같은 종류 인접 구간 합침, 위치 코드포인트 기준, `INVALID_REQUEST_ID` 시 서버 생성 id, 로컬 모드, DynamoDB `created_at`·`s3_key`, v0 `/health`, 채점 기준(7절) 추가
 - **v0.1 (11/23)**: 초안
