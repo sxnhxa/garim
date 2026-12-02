@@ -32,10 +32,12 @@ NOT_ADDRESS_AFTER = rf"(?!{_U}| {_U}(?![가-힣]))"  # 띄어 쓴 단위는 그 
 # 건물번호·번지: 하이픈 하나까지. 뒤에 숫자·소수점·하이픈숫자·천 단위 쉼표가 이어지면 다른 번호(전화·계좌·금액)의 일부다.
 # 문장 끝 마침표("…123.")와 CSV 쉼표("…123,010-…")는 받는다
 NUMBER = rf"(?:지하 ?)?\d{{1,5}}(?:-\d{{1,5}})?(?!\d|\.\d|-\d|,\d{{3}}(?![\d-])){NOT_ADDRESS_AFTER}"
-TAIL = (r"(?:,? ?(?:지하 ?|[Bb])?(?:\d{1,4}|[A-Za-z가나다라마바사아자차카타파하])(?:동|호(?!선)|층)"  # "3층에서"도 받는다. "2호선"은 뺀다
+DETAIL_TAIL = r",? ?(?:지하 ?|[Bb])?(?:\d{1,4}|[A-Za-z가나다라마바사아자차카타파하])(?:동|호(?!선)|층)"  # "3층에서"도 받는다. "2호선"은 뺀다
+BUILDING = r"아파트|빌라|빌딩|타워|오피스텔|맨션|하이츠|캐슬|연립|타운|상가|센터|프라자|플라자|팰리스|마을"
+TAIL = (rf"(?:{DETAIL_TAIL}"
         r"|,? ?\([가-힣A-Za-z0-9 ,.·-]{1,30}\)"  # 괄호 안 전화번호까지 먹어도 detect_address가 번호 앞에서 자른다
         r"|,? ?[가-힣A-Za-z0-9]{1,15}(?= ?(?:\d{1,4}|[A-Za-z가나다라마바])동)"  # 단지명("래미안") + N동
-        r"|,? ?[가-힣A-Za-z0-9]{1,15} ?(?:아파트|빌라|빌딩|타워|오피스텔|맨션|하이츠|캐슬|연립|타운|상가|센터|프라자|플라자|팰리스|마을))")
+        rf"|,? ?[가-힣A-Za-z0-9]{{1,15}} ?(?:{BUILDING}))")
 # 시작 위치에서 60자 안에 숫자가 없으면 바로 포기한다(숫자 없는 긴 글을 빨리 넘기는 거름망)
 NEAR_DIGIT = r"(?=\D{0,60}\d)"
 # 70자 안에 도로명·지번 꼬리 글자(로·길·거리·가·동·리·마을·읍·면의 끝 글자) 바로 뒤 번지 숫자가 없어도 바로 포기한다.
@@ -55,7 +57,10 @@ ROAD_RE, LAND_RE = re.compile(ROAD), re.compile(LAND)
 # 조사 "로/으로"로 끝나는 흔한 말("전화로 1588-…")과 부사 한 단어("바로 3층", "주로 2명")는 도로명이 아니다. 앞부분이 있어도 거른다.
 # 부사는 단어 전체가 같을 때만 본다("언주로"·"새말로"는 실제 도로명 꼴)
 COMMON_RO = re.compile(r"(?:으|전화|문자|메일|택배|카드|현금|계좌|통장|번호|우편|팩스|카톡|앱|직접|별도|따로|대신|이쪽|그쪽|저쪽"
-                       r"|여기|거기|저기|므)로$|^(?:스스|별|주|바|새|서|위|고|가|세|억지|최초|상대|차례)로$")
+                       r"|여기|거기|저기|므|단계)로$|^(?:스스|별|주|바|새|서|위|고|가|세|억지|최초|상대|차례)로$")
+# 앞에 시·도·시군구가 없을 때만 일상어로 보는 말("말씀하신 대로 12", "그대로 3"). "세종대로"는 "세종"을 시·도로 읽고
+# 도로명을 "대로"로 잡아서 COMMON_RO에 넣으면 실제 도로명이 걸러진다
+ALONE_NOT_ROAD = {"대로", "그대로"}
 
 
 def _ok(m):
@@ -65,17 +70,24 @@ def _ok(m):
     # Faker 꼴 "…가·…거리"는 앞 단위가 둘 이상일 때만(일상어 "누가 3", "서울 거리 3"을 막으려고)
     return ((m.group("suf") in ("로", "길") or len(PART_RE.findall(m.group("pre") or "")) >= 2)
             and not COMMON_RO.search(m.group("road"))
+            and not (m.group("pre") is None and m.group("road") in ALONE_NOT_ROAD)
             and not num.startswith("0")  # "번호로 010…"·"다시 번호로 0505…"(Faker 도로명 건물번호는 0으로 시작하지 않는다)
             and not re.fullmatch(r"1[5-9]\d\d-\d{4}", num))  # 대표번호 "전화로 1588-0000"
 
 
 DETAIL_RE = re.compile(r"(?:\d{1,4}|[A-Za-z가나다라마바])(?:동|호|층)")
+DETAILS_RE = re.compile(rf"(?:{DETAIL_TAIL})+")
+GAP_AFTER_RE = re.compile(r",? {0,2}")
+# 괄호 안에서 번호 앞에 있어도 주소인 말: 동·가·리·읍·면 이름, 건물 이름("(역삼동, 010-…)", "(그린빌딩, 010-…)")
+PAREN_KEEP_RE = re.compile(rf"[가-힣]+(?:동|가|리|읍|면|{BUILDING})(?![가-힣])")
 
 
 def detect_address(text: str, taken: list[dict]) -> list[dict]:
     """주소 구간. 이미 잡힌 번호(taken)와 겹치면 번호 구간만 빼고 나머지를 주소로 남긴다(명세 마스킹 규칙 1의 취지: 버리면 노출된다).
-    번호 앞 조각은 괄호 꼬리 안에서 잘렸으면 그 괄호 앞까지("…123 (연락처 010-…)" → "…123"),
-    번호 뒤 조각은 동·호·층이 있을 때만 남긴다("…123 (010-…) 101동 202호"의 "101동 202호").
+    번호 앞 조각은 괄호 꼬리 안에서 잘렸으면 그 괄호 앞까지("…123 (연락처 010-…)" → "…123"). 단 괄호 안의 동·리 이름이나
+    건물 이름은 따로 남긴다("…123 (역삼동, 010-…)" → "…123", "역삼동").
+    번호 뒤 조각은 동·호·층이 있을 때만 남긴다("…123 (010-…) 101동 202호"의 "101동 202호"). 괄호 없이 주소 바로 뒤에
+    번호가 오고 그 뒤에 동·호·층이 와도 같다("…123 010-… 101동 202호").
     번호가 주소 시작 자리부터 겹치면 그 후보는 버린다(번호 정규식끼리는 지금 이 경우가 없다).
     기준선의 NER 이름은 taken에 넣지 않는다. 넣으면 도로명 속 인명("세종대로"의 세종)에 걸려 주소 후보가 통째로 버려진다."""
     norm = text.translate(_NORMALIZE)
@@ -86,6 +98,13 @@ def detect_address(text: str, taken: list[dict]) -> list[dict]:
             merged[-1][1] = max(merged[-1][1], e)
         else:
             merged.append([s, e])
+    for span in merged:
+        # 주소 바로 뒤 번호 다음의 동·호·층까지 후보로 늘린다. 번호 구간은 아래에서 다시 뺀다(#33)
+        at = GAP_AFTER_RE.match(norm, span[1]).end()
+        nxt = next((t for t in taken if t["start"] == at), None)
+        d = nxt and DETAILS_RE.match(norm, nxt["end"])
+        if d:
+            span[1] = d.end()
     out = []
     for s, e in merged:
         hit = sorted((t["start"], t["end"]) for t in taken if s < t["end"] and t["start"] < e)
@@ -99,17 +118,27 @@ def detect_address(text: str, taken: list[dict]) -> list[dict]:
             pieces.append((pos, hs))
             pos = max(pos, he)
         pieces.append((pos, e))
+        kept = []
         for i, (ps, pe) in enumerate(pieces):
             if i == 0:
                 paren = norm.rfind("(", ps, pe)
                 if paren > norm.rfind(")", ps, pe) and not DETAIL_RE.search(norm, paren, pe):  # "(101동 202호, 010-…)"는 동호까지 남긴다
+                    if PAREN_KEEP_RE.search(norm, paren, pe):
+                        kept.append((paren + 1, pe))
                     pe = paren
-            elif i > 0 and not DETAIL_RE.search(norm, ps, pe):
+            elif not DETAIL_RE.search(norm, ps, pe):
                 continue
+            kept.append((ps, pe))
+        for ps, pe in sorted(kept):
             while ps < pe and norm[ps] in " ),\r\n":  # 앞쪽은 닫는 괄호를, 뒤쪽은 여는 괄호를 깎는다("(역삼동)"의 ")"는 남긴다)
                 ps += 1
             while pe > ps and norm[pe - 1] in " (,\r\n":
                 pe -= 1
+            # 짝 없는 닫는 괄호도 깎는다("(010-…, 101동 202호)"의 ")", #33)
+            if pe > ps and norm[pe - 1] == ")" and norm.count("(", ps, pe) < norm.count(")", ps, pe):
+                pe -= 1
+                while pe > ps and norm[pe - 1] in " (,\r\n":
+                    pe -= 1
             if ps < pe:
                 out.append({"type": "ADDRESS", "start": ps, "end": pe, "source": "regex"})
     return out
