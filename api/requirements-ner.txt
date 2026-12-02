@@ -1,0 +1,11 @@
+# v1(NER)용. v0만 띄울 때는 requirements.txt만 깔면 된다
+-r requirements.txt
+# 학습(Kaggle)과 같은 판. 리눅스는 PyPI torch가 CUDA 판(수 GB)이라 CPU 판을 먼저 따로 깐다(Dockerfile 참고).
+# 윈도우는 PyPI 판이 CPU 판이라 이 파일로 그대로 깔린다
+torch==2.11.0
+transformers==5.20.2
+# transformers가 상한 없이 끌어오는 것 중 토큰 위치·가중치 읽기에 닿는 것. 판이 바뀌면 위치가 달라질 수 있어 고정한다
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface-hub==2.5.0
+numpy==2.5.5

@@ -1,27 +1,39 @@
-"""GARIM 마스킹 API (명세 docs/api-spec.md v0.2).
+"""GARIM 마스킹 API (명세 docs/api-spec.md v0.2.1).
 
 원문 보호: 입력 원문은 어떤 응답·로그에도 넣지 않는다. 오류 응답도 받은 값을 돌려주지 않는다.
 """
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from collections import Counter
 from collections.abc import Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from http import HTTPMethod, HTTPStatus
+from pathlib import Path
 
 from fastapi import FastAPI, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.address_detect import detect_address
 from app.regex_detect import detect
 
-MODEL_VERSION = "v0"
+API_DIR = Path(__file__).resolve().parent.parent
+# v0 = 정규식만, v1 = 자체 학습 NER + 정규식. 기준선(baseline)은 아직 없다
+MODEL_VERSION = os.getenv("MODEL_VERSION") or "v0"
+if MODEL_VERSION not in ("v0", "v1"):
+    raise SystemExit(f"MODEL_VERSION은 v0 또는 v1이어야 합니다: {MODEL_VERSION!r}")
+MODEL_DIR = Path(os.getenv("MODEL_DIR") or API_DIR / "models" / "pii-ner" / "v1")
+# 레포에 고정한 v1 모델 파일 sha256(S3 models/pii-ner/v1/SHA256SUMS와 같은 바이트). 적재 전에 이것과 대조한다
+MODEL_SUMS = API_DIR / "model-v1.sha256"
+ner = None  # v1: 백그라운드 적재가 끝나면 app.ner.NerModel
 MAX_CHARS = int(os.getenv("MAX_CHARS", "5000"))
 MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", "102400"))
 INVALID_REQUEST_MESSAGE = "요청 형식이 올바르지 않습니다."
@@ -30,9 +42,35 @@ LABELS = {
     "PHONE": "[전화번호]", "EMAIL": "[이메일]", "ACCOUNT": "[계좌번호]",
 }
 
+def load_ner() -> None:
+    """v1 모델 적재(백그라운드 스레드). 실패하면 프로세스를 끝낸다: 모델 없는 서버가 503만 내며 떠 있는 것보다
+    ECS가 작업을 다시 띄우고 로그에 이유가 남는 게 낫다. 이 로그에는 입력이 섞일 일이 없다(요청 전에 도는 일)."""
+    global ner
+    start = time.perf_counter()
+    try:
+        from app.ner import NerModel
+        loaded = NerModel(MODEL_DIR, MODEL_SUMS)
+        loaded.predict("준비 확인")  # 첫 추론이 느리다(0.4초). 실제 첫 요청 대신 여기서 치른다
+    except BaseException as exc:
+        print(json.dumps({"timestamp": utc_now(), "event": "MODEL_LOAD_FAILED", "model_version": MODEL_VERSION,
+                          "exception": type(exc).__name__, "message": str(exc)[:300]}, ensure_ascii=False), flush=True)
+        os._exit(1)
+    ner = loaded
+    print(json.dumps({"timestamp": utc_now(), "event": "MODEL_LOADED", "model_version": MODEL_VERSION,
+                      "model_sha256": ner.sha256[:12], "load_ms": round((time.perf_counter() - start) * 1000)}), flush=True)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # 명세 4절: 서버를 먼저 띄우고 모델은 백그라운드로 적재한다. 그동안 /health는 503 loading, /mask는 503 MODEL_NOT_READY
+    if MODEL_VERSION == "v1":
+        threading.Thread(target=load_ner, name="load-ner", daemon=True).start()
+    yield
+
+
 # 끝 슬래시 자동 이동(/mask/ → 307 → /mask)을 끈다. 켜 두면 요청 1번이 로그 2줄(성공 건수 2배)이 되고,
 # 307 Location 헤더가 쿼리를 그대로 되돌린다. 주소를 틀리면 404로 바로 드러나게 한다
-app = FastAPI(title="GARIM", redirect_slashes=False)
+app = FastAPI(title="GARIM", redirect_slashes=False, lifespan=lifespan)
 # uvicorn 접속 로그는 주소를 쿼리까지 그대로 찍는다("GET /mask?text=..."). 실행 옵션을 빠뜨려도 꺼지게 코드에서 끈다
 # (`uvicorn app.main:app`으로 띄울 때 기준. 파이썬 안에서 이 모듈을 import한 뒤 uvicorn.run()을 부르면 다시 켜진다)
 # 대신 요청마다 아래 log_request가 원문 없는 JSON 한 줄을 남긴다(명세 6절)
@@ -145,10 +183,17 @@ async def on_http_error(request: Request, exc: StarletteHTTPException):
     return resp
 
 
+# async: 스레드풀에 줄을 서지 않는다. /mask가 스레드풀 40자리를 다 차지하고 모델 순서를 기다려도 헬스 체크는 바로 답한다
 @app.get("/health")
-def health():
+async def health():
     # v0은 모델이 없어서 항상 적재 완료로 본다(명세 4절)
-    return {"status": "ok", "model_loaded": True, "model_version": MODEL_VERSION, "model_sha256": None}
+    if MODEL_VERSION == "v0":
+        return {"status": "ok", "model_loaded": True, "model_version": MODEL_VERSION, "model_sha256": None}
+    if ner is None:
+        return JSONResponse(status_code=503, content={
+            "status": "loading", "model_loaded": False, "model_version": MODEL_VERSION, "model_sha256": None})
+    # 가중치(model.safetensors) sha256 앞 12자리. S3 SHA256SUMS의 그 줄과 바로 맞춰 볼 수 있다
+    return {"status": "ok", "model_loaded": True, "model_version": MODEL_VERSION, "model_sha256": ner.sha256[:12]}
 
 
 def merge_same_type(text: str, entities: list[dict]) -> list[dict]:
@@ -165,6 +210,23 @@ def merge_same_type(text: str, entities: list[dict]) -> list[dict]:
     return merged
 
 
+def cut_regex_overlaps(text: str, ner_spans: list[dict], regex_spans: list[dict]) -> list[dict]:
+    """명세 마스킹 규칙 1: NER 구간에서 정규식과 겹친 부분만 잘라내고 나머지는 NER type으로 남긴다.
+    잘린 조각 양끝의 공백은 떼고, 글자·숫자가 하나도 없는 조각(" (" 같은)은 버린다. 가릴 내용이 없어서다."""
+    out = []
+    for n in ner_spans:
+        pieces = [(n["start"], n["end"])]
+        for r in regex_spans:
+            pieces = [p for s, e in pieces for p in ((s, min(e, r["start"])), (max(s, r["end"]), e)) if p[0] < p[1]]
+        for s, e in pieces:
+            piece = text[s:e]
+            if any(c.isalnum() for c in piece):
+                s += len(piece) - len(piece.lstrip())
+                e -= len(piece) - len(piece.rstrip())
+                out.append({"type": n["type"], "start": s, "end": e, "source": "ner"})
+    return out
+
+
 def apply_masks(text: str, entities: list[dict]) -> str:
     parts, pos = [], 0
     for e in entities:
@@ -177,6 +239,8 @@ def apply_masks(text: str, entities: list[dict]) -> str:
 def mask_text(request: Request, text: str) -> dict:
     # /mask와 /mask/file이 같이 쓴다. latency_ms는 여기(검증)부터 마스킹 끝까지(명세 1절)
     start = time.perf_counter()
+    if MODEL_VERSION == "v1" and ner is None:
+        raise ApiError(503, "MODEL_NOT_READY", "모델을 불러오는 중입니다. 잠시 후 다시 시도해 주세요.")
     try:
         # 짝 없는 서로게이트(JS에서 이모지를 반만 자른 경우)는 응답을 만들 때 500이 난다 → 형식 오류로 막는다
         text.encode("utf-8")
@@ -188,7 +252,9 @@ def mask_text(request: Request, text: str) -> dict:
     if len(text) > MAX_CHARS:
         raise ApiError(422, "TEXT_TOO_LONG", f"텍스트는 {MAX_CHARS:,}자 이하여야 합니다.")
     found = detect(text)
-    if MODEL_VERSION in ("v0", "baseline"):  # 명세 0절: 주소는 v0·기준선만 도로명 정규식, v1은 NER
+    if MODEL_VERSION == "v1":  # 명세 0절: 이름·주소는 NER. 정규식과 겹친 부분은 정규식이 가져간다
+        found += cut_regex_overlaps(text, ner.predict(text), found)
+    else:  # v0: 주소는 도로명 정규식
         found += detect_address(text, found)
     entities = merge_same_type(text, found)
     masked = apply_masks(text, entities)
@@ -232,7 +298,8 @@ async def mask_file(request: Request, file: UploadFile, request_id: str | None =
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ApiError(422, "INVALID_ENCODING", "UTF-8 텍스트 파일만 받습니다.")
-    return mask_text(request, text)
+    # async 함수 안에서 바로 부르면 v1 추론(수 초) 동안 이벤트 루프가 멈춰 헬스 체크까지 모든 요청이 선다
+    return await run_in_threadpool(mask_text, request, text)
 
 
 @app.get("/results/{request_id}")

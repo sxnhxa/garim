@@ -1,0 +1,8 @@
+# 넣을 것만 고른다(.env·테스트·캐시·메모가 이미지에 실수로 들어가지 않게). app/은 .py만
+*
+!app/*.py
+!requirements.txt
+!requirements-ner.txt
+!constraints-ner.txt
+!model-v1.sha256
+!models/pii-ner/v1/
