@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import re
 from urllib.parse import quote
@@ -12,6 +13,9 @@ st.set_page_config(page_title="GARIM", page_icon="🛡️", layout="wide",
 
 load_dotenv()
 API_URL = os.environ.get("GARIM_API_URL", "http://localhost:8000")
+API_KEY = os.environ.get("GARIM_API_KEY", "")  # 배포본은 X-API-Key 필요(명세 v0.3). 로컬은 비워도 됨
+# (MAX_QUEUE+1) × 최악 처리 시간 ≈ 56초를 기다릴 수 있게 ALB 유휴 제한(60초)보다 조금 길게 (#32 7번)
+API_TIMEOUT = float(os.environ.get("GARIM_API_TIMEOUT", "65"))
 
 LABEL = {"NAME": "이름", "ADDRESS": "주소", "RRN": "주민등록번호",
          "PHONE": "전화번호", "EMAIL": "이메일", "ACCOUNT": "계좌번호"}
@@ -156,23 +160,49 @@ def summary_text(counts):
     return f"<b>{sum(counts.values())}개</b> 찾음 · {parts}"
 
 
-def call_api(path, method="post", **kwargs):
+# 본문이 JSON이 아닌 응답: API 서버가 아니라 ALB·WAF가 직접 보냄 (명세 v0.3 5절)
+NON_JSON_ERRORS = {
+    403: "요청이 너무 많아 잠시 차단됐습니다. 잠시 후 다시 시도해 주세요.",
+    502: "서버를 교체하는 중입니다. 잠시 후 다시 시도해 주세요.",
+    503: "지금 응답할 수 있는 서버가 없습니다. 잠시 후 다시 시도해 주세요.",
+    504: "서버 응답이 너무 늦습니다. 잠시 후 다시 시도해 주세요.",
+}
+
+
+def call_api(path, method="post", payload=None, **kwargs):
     """성공하면 (data, None), 실패하면 (None, 오류 문구)."""
+    headers = {"X-API-Key": API_KEY} if API_KEY else {}
+    if payload is not None:
+        # 한글을 \uXXXX로 바꾸지 않고 보냄 → 본문이 절반 정도로 줄어듦 (WAF 본문 크기, docs/cloud-ops-plan.md 1절)
+        kwargs["data"] = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
     try:
-        res = requests.request(method, f"{API_URL}{path}", timeout=10, **kwargs)
+        res = requests.request(method, f"{API_URL}{path}", timeout=API_TIMEOUT, headers=headers, **kwargs)
+    except requests.exceptions.Timeout:
+        return None, f"서버 응답이 {API_TIMEOUT:.0f}초 안에 오지 않았습니다. 잠시 후 다시 시도해 주세요."
     except requests.exceptions.RequestException:
         return None, "API 서버에 연결할 수 없습니다. 서버가 켜져 있는지 확인하세요."
     try:
         data = res.json()
     except ValueError:
-        return None, f"서버 응답을 읽을 수 없습니다. (HTTP {res.status_code})"
+        data = None
+    if not isinstance(data, dict):
+        if res.status_code == 200:
+            return None, "서버 응답 형식이 올바르지 않습니다."
+        msg = NON_JSON_ERRORS.get(res.status_code, "서버 응답을 읽을 수 없습니다.")
+        return None, f"{msg} (HTTP {res.status_code})"
     if res.status_code != 200:
-        err = data.get("error") if isinstance(data, dict) else None
+        err = data.get("error")
         if not isinstance(err, dict):
             err = {}
-        return None, f"{err.get('message', '요청에 실패했습니다.')} ({err.get('code', res.status_code)})"
-    if not isinstance(data, dict):
-        return None, "서버 응답 형식이 올바르지 않습니다."
+        code = err.get("code", res.status_code)
+        if code == "SERVER_BUSY":
+            wait = res.headers.get("Retry-After", "2")
+            wait = wait if wait.isdigit() else "2"
+            return None, f"요청이 많아 지금은 처리할 수 없습니다. {wait}초 뒤 다시 [가리기]를 눌러 주세요. (SERVER_BUSY)"
+        if code == "INVALID_API_KEY":
+            return None, "API 키가 없거나 올바르지 않습니다. `.env`의 `GARIM_API_KEY`를 확인하세요. (INVALID_API_KEY)"
+        return None, f"{err.get('message', '요청에 실패했습니다.')} ({code})"
     return data, None
 
 
@@ -206,9 +236,13 @@ def details(state):
 def server_status():
     """상단바 서버 상태. 화면이 다시 그려질 때마다 부르지 않도록 10초 캐시."""
     try:
-        h = requests.get(f"{API_URL}/health", timeout=2).json()
-    except (requests.exceptions.RequestException, ValueError):
+        res = requests.get(f"{API_URL}/health", timeout=3)
+    except requests.exceptions.RequestException:
         return "#dc2626", "서버 연결 안 됨", ""
+    try:
+        h = res.json()
+    except ValueError:  # ALB가 직접 낸 503 등 (정상 서버 없음)
+        return "#dc2626", f"서버 응답 이상 ({res.status_code})", ""
     if not isinstance(h, dict):
         return "#dc2626", "서버 응답 이상", ""
     color, word = ("#16a34a", "서버 연결됨") if h.get("model_loaded") else ("#d97706", "모델 준비 중")
@@ -238,7 +272,7 @@ with tab_text:
                                 placeholder="개인정보가 들어 있는 문장을 붙여넣으세요.")
             html_block(f'<div class="pane-foot">{len(text):,} / 5,000자</div>')
         if st.button("가리기", key="btn_text", type="primary", width="stretch"):
-            data, err = call_api("/mask", json={"text": text})
+            data, err = call_api("/mask", payload={"text": text})
             st.session_state["r_text"] = {"error": err} if err else {"text": text, "data": data}
     with right:
         result_pane("pane_out", st.session_state.get("r_text"))
