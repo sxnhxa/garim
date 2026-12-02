@@ -109,6 +109,33 @@ class TestRobustness(unittest.TestCase):
         self.assertEqual(preds, {"x1": []})
         self.assertEqual(failed[0]["code"], "CONNECTION_ERROR")
 
+    def test_retries_busy_and_non_json_then_succeeds(self):
+        # 명세 v0.3: 503 SERVER_BUSY(+Retry-After), ALB 502(본문 JSON 아님)는 다시 보내고 빈 예측으로 세지 않음
+        import score
+        ok = {"status": "SUCCESS", "model_version": "v1", "latency_ms": 3, "entities": [E("NAME", 0, 2)]}
+        replies = iter([(503, {"error": {"code": "SERVER_BUSY"}}, 0), (502, {}, None), (200, ok, None)])
+        orig = score.http_json
+        score.http_json = lambda *a, **k: next(replies)
+        try:
+            preds, versions, _, failed = score.predict("http://x", [{"id": "x1", "text": "가나다"}], wait=0)
+        finally:
+            score.http_json = orig
+        self.assertEqual(failed, [])
+        self.assertEqual(preds["x1"], [E("NAME", 0, 2)])
+        self.assertEqual(versions["v1"], 1)
+
+    def test_input_error_not_retried(self):
+        import score
+        calls = []
+        orig = score.http_json
+        score.http_json = lambda *a, **k: calls.append(1) or (422, {"error": {"code": "EMPTY_TEXT"}}, None)
+        try:
+            preds, _, _, failed = score.predict("http://x", [{"id": "x1", "text": ""}], wait=0)
+        finally:
+            score.http_json = orig
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(failed[0]["code"], "EMPTY_TEXT")
+
 
 if __name__ == "__main__":
     unittest.main()

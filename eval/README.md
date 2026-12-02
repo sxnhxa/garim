@@ -31,6 +31,11 @@ python eval/compare.py ~/eval/results/v0-A.json ~/eval/results/v0-B.json
 | `--api` | API 주소 (기본 `GARIM_API_URL` 또는 `http://localhost:8000`) |
 | `--save-pred` / `--pred` | 예측(id·위치만)을 저장 / 저장한 예측으로 API 없이 다시 채점 |
 | `--allow-remote` | localhost가 아닌 API 허용 (평가셋 문장이 저장될 수 있음) |
+| 환경 변수 `GARIM_API_KEY` | 키 검사를 켠 서버면 `X-API-Key`로 보냄 (로컬 모드는 보통 비움) |
+
+- v1은 `/health`가 200이 될 때까지 최대 120초 기다린 뒤 보냅니다. 요청 timeout은 60초입니다.
+- 연결 실패·429·500·502·503·504는 `Retry-After`(없으면 2초)만큼 기다렸다 최대 5번 다시 보냅니다. 본문이 JSON이 아니어도(ALB·WAF 응답, 명세 v0.3 5절) 상태 코드로 처리합니다. 422처럼 입력 문제인 응답은 다시 보내지 않습니다.
+- v1 채점에 필요한 모델 파일은 `garim-eval-uploader` 키로 받습니다 (`models/pii-ner/*` 읽기, #28).
 
 ## 판정 규칙 (명세 7절)
 

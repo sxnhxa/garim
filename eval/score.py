@@ -178,20 +178,34 @@ def read_jsonl(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def http_json(url, body=None, timeout=30):
+API_KEY = os.environ.get("GARIM_API_KEY", "")  # 로컬은 보통 비움(키 검사 꺼짐). 켜 둔 서버면 같은 키
+RETRY_HTTP = {0, 429, 500, 502, 503, 504}  # 연결 실패·과부하·모델 적재 중·일시 오류는 다시 보냄. 422 등은 입력 문제라 안 보냄
+
+
+def http_json(url, body=None, timeout=60):
+    """(HTTP 상태, JSON 본문, Retry-After 초) 반환. 본문이 JSON이 아니면 {} (명세 v0.3 5절: ALB·WAF 응답)."""
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET",
-                                 headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if API_KEY:
+        headers["X-API-Key"] = API_KEY
+    req = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, json.loads(r.read().decode("utf-8"))
+            parsed = json.loads(r.read().decode("utf-8"))
+            return r.status, parsed if isinstance(parsed, dict) else {}, None
     except urllib.error.HTTPError as e:
+        retry_after = e.headers.get("Retry-After")
         try:
-            return e.code, json.loads(e.read().decode("utf-8"))
+            retry_after = float(retry_after) if retry_after else None
         except ValueError:
-            return e.code, {}
+            retry_after = None
+        try:
+            parsed = json.loads(e.read().decode("utf-8"))
+        except ValueError:
+            parsed = {}
+        return e.code, parsed if isinstance(parsed, dict) else {}, retry_after
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return 0, {"error": {"code": "CONNECTION_ERROR"}}  # 서버 꺼짐·시간 초과·응답 깨짐
+        return 0, {"error": {"code": "CONNECTION_ERROR"}}, None  # 서버 꺼짐·시간 초과·응답 깨짐
 
 
 def check_api(api, allow_remote):
@@ -201,26 +215,27 @@ def check_api(api, allow_remote):
             f"[중단] {api} 는 로컬 API가 아닙니다. 배포 서버는 S3 masked/에 평가셋 문장을 저장하므로\n"
             "로컬 모드(S3_BUCKET 비움)로 띄운 API로 채점하세요. 꼭 필요하면 --allow-remote."
         )
-    for _ in range(30):  # 모델 적재 대기 (최대 약 60초)
-        code, body = http_json(api.rstrip("/") + "/health", timeout=5)
+    for _ in range(60):  # 모델 적재 대기 (최대 약 120초)
+        code, body, _ = http_json(api.rstrip("/") + "/health", timeout=5)
         if code == 0:
             sys.exit(f"[중단] {api}/health 연결 실패 (API가 켜져 있나요?)")
         if code == 200:
             return body
         time.sleep(2)
-    sys.exit("[중단] /health 가 60초 동안 200이 아닙니다 (모델 적재 중?)")
+    sys.exit("[중단] /health 가 120초 동안 200이 아닙니다 (모델 적재 중?)")
 
 
 def predict(api, docs, retries=5, wait=2):
+    # 200이 아닌 일시 오류는 빈 예측으로 세지 않고 다시 보냄 (api/README "채점할 때")
     """문서마다 /mask 호출. {id: entities}, model_version, latency 목록 반환."""
     url = api.rstrip("/") + "/mask"
     preds, versions, lat, failed = {}, Counter(), [], []
     for i, d in enumerate(docs, 1):
         for _ in range(retries):
-            code, body = http_json(url, {"text": d["text"]})
-            if code not in (0, 503):  # 연결 실패·모델 적재 중이면 다시 시도
+            code, body, retry_after = http_json(url, {"text": d["text"]})
+            if code not in RETRY_HTTP:
                 break
-            time.sleep(wait)
+            time.sleep(min(retry_after or wait, 30))
         if code != 200 or body.get("status") != "SUCCESS":
             err = (body.get("error") or {}).get("code")
             failed.append({"id": d["id"], "http": code, "code": err})
