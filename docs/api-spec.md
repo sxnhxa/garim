@@ -1,16 +1,16 @@
-# GARIM API 명세 (v0.2.1)
+# GARIM API 명세 (v0.3)
 
-> 작성: 김승하 · 리뷰: 강선우, 윤경화 · 확정 11/24
+> 작성: 김승하 · 리뷰: 강선우, 윤경화 · v0.2 확정 11/24 · **v0.3 확정 12/2** (초안 강선우, 인증·과부하 거절, docs/cloud-ops-plan.md #29)
 > 이 문서가 API·UI·채점 스크립트의 공통 기준입니다. 형식을 바꾸려면 이 문서를 먼저 PR로 고칩니다.
 
 ## 0. 공통
 
 | 항목 | 내용 |
 | --- | --- |
-| Base URL | 로컬 `http://localhost:8000` / 배포 `http://<Fargate 퍼블릭 IP>:8000` |
-| 인증 | 없음. 보안 그룹에서 허용한 IP(/32)만 접근 가능 (데모 기간 한계로 명시) |
+| Base URL | 로컬 `http://localhost:8000` / 배포 `http://<ALB 주소>` (ALB 뒤에 Fargate 태스크 여러 개). **HTTPS는 적용하지 않고** ALB 보안 그룹에서 팀원·교수님·발표장 IP만 허용합니다 (도메인이 없어 공인 인증서 발급 불가, 데모 기간 한계로 명시) |
+| 인증 | `X-API-Key` 헤더. `/health`만 키 없이 받습니다(ALB 헬스 체크). 없거나 틀리면 401 `INVALID_API_KEY`. 키 값은 김승하가 직접 전달합니다(git·카톡 X). 로컬 모드에서 `API_KEY`를 비우면 검사하지 않습니다 |
 | 인코딩 | 요청·응답 모두 UTF-8 JSON (`/mask/file` 요청만 multipart) |
-| request_id | UUID v4 문자열. 요청에 넣으면 그 값을 쓰고, 없으면 서버가 만듭니다. **오류 응답에도 항상 포함**됩니다 (Logs Insights 검색용). 받은 값이 UUID v4가 아니면(`INVALID_REQUEST_ID`) 받은 값을 돌려주지 않고 **서버가 새로 만든 id**를 넣습니다 |
+| request_id | UUID v4 문자열. 요청에 넣으면 그 값을 쓰고, 없으면 서버가 만듭니다. **오류 응답에도 항상 포함**됩니다 (Logs Insights 검색용). 받은 값이 UUID v4가 아니면(`INVALID_REQUEST_ID`) 받은 값을 돌려주지 않고 **서버가 새로 만든 id**를 넣습니다. 401 `INVALID_API_KEY`·503 `SERVER_BUSY`는 본문을 읽기 전에 거절해서 응답 id가 서버가 새로 만든 값입니다 |
 | 원문 보호 | 입력 원문은 **어떤 응답·로그·저장소에도 남기지 않습니다.** 오류 응답에도 받은 값을 넣지 않습니다 |
 
 ### 탐지 항목 (`type`)
@@ -55,6 +55,7 @@
 
 - `/mask`, `/mask/file`은 정상 응답합니다. 저장 기록이 없으므로 중복 검사(409)는 하지 않습니다.
 - `/results/{request_id}`는 항상 404 `RESULT_NOT_FOUND`입니다.
+- 환경변수 `API_KEY`가 비어 있으면 키 검사도 하지 않습니다. 배포(ECS)에서는 `S3_BUCKET`이나 `API_KEY`가 비어 있으면 서버가 뜨지 않습니다.
 
 ---
 
@@ -103,7 +104,7 @@
 | `char_count` | 입력 글자 수 |
 | `latency_ms` | 서버 처리 시간 (검증 ~ 마스킹 완료) |
 
-**오류**: 422 (`EMPTY_TEXT`, `TEXT_TOO_LONG`, `INVALID_REQUEST`, `INVALID_REQUEST_ID`), 409, 503, 500
+**오류**: 422 (`EMPTY_TEXT`, `TEXT_TOO_LONG`, `INVALID_REQUEST`, `INVALID_REQUEST_ID`), 401, 409, 503 (`MODEL_NOT_READY`, `SERVER_BUSY`), 500
 
 ---
 
@@ -126,7 +127,7 @@ curl -X POST http://localhost:8000/mask/file -F "file=@contract.txt"
 - `entities` 위치와 5,000자 제한은 위 기준으로 디코딩한 텍스트 기준입니다. UI 등 클라이언트가 파일 결과에 위치를 적용할 때도 **같은 방식(`utf-8-sig`, 줄바꿈 유지)으로 디코딩한 텍스트**에 적용합니다.
 - 클라이언트마다 파일을 읽는 방식이 달라질 수 있으므로, **채점에는 이 엔드포인트를 쓰지 않습니다.**
 
-**오류**: 422 (`INVALID_FILE_TYPE`, `FILE_TOO_LARGE`, `INVALID_ENCODING`, `EMPTY_TEXT`, `TEXT_TOO_LONG`, `INVALID_REQUEST_ID`), 409, 503, 500
+**오류**: 422 (`INVALID_FILE_TYPE`, `FILE_TOO_LARGE`, `INVALID_ENCODING`, `EMPTY_TEXT`, `TEXT_TOO_LONG`, `INVALID_REQUEST_ID`), 401, 409, 503 (`MODEL_NOT_READY`, `SERVER_BUSY`), 500
 
 ---
 
@@ -154,14 +155,14 @@ curl -X POST http://localhost:8000/mask/file -F "file=@contract.txt"
 - 30일이 지나 S3 마스킹본이 삭제됐으면 `masked_text`는 `null`입니다.
 - 로컬 모드에서는 항상 404입니다.
 
-**오류**: 404 `RESULT_NOT_FOUND`, 422 `INVALID_REQUEST_ID`, 500
+**오류**: 404 `RESULT_NOT_FOUND`, 422 `INVALID_REQUEST_ID`, 401, 500
 
 ### 저장 항목
 
 | 저장소 | 내용 |
 | --- | --- |
 | DynamoDB `garim-requests` | PK `request_id`, `status`, `char_count`, `entity_counts`, `model_version`, `latency_ms`, `created_at`, `s3_key`. **원문 필드 없음** |
-| S3 | `masked/{날짜}/{request_id}.txt` (마스킹본만, 30일 후 삭제) |
+| S3 | `masked/{날짜}/{request_id}.txt` (마스킹본만, 30일 후 삭제). 날짜는 `created_at`과 같은 UTC `YYYY-MM-DD` |
 
 - **성공 요청만** 기록합니다. 422 등 오류 요청은 CloudWatch 로그로만 추적합니다 (오류 요청을 기록하면 입력을 고쳐 같은 request_id로 다시 보낼 때 409가 나기 때문).
 - 같은 request_id 재기록은 조건부 쓰기로 막습니다 (409 `DUPLICATE_REQUEST_ID`).
@@ -217,8 +218,19 @@ curl -X POST http://localhost:8000/mask/file -F "file=@contract.txt"
 | 422 | `INVALID_REQUEST` | 필수 필드 누락, 타입 오류 등 그 밖의 형식 오류 |
 | 409 | `DUPLICATE_REQUEST_ID` | 이미 처리된 request_id (DynamoDB 조건부 쓰기 실패) |
 | 404 | `RESULT_NOT_FOUND` | 조회한 request_id 기록 없음 (로컬 모드에서는 항상) |
+| 401 | `INVALID_API_KEY` | `X-API-Key`가 없거나 틀림 (`/health` 제외). 없는 주소도 404가 아니라 401 |
 | 503 | `MODEL_NOT_READY` | 모델 적재 전 요청 |
+| 503 | `SERVER_BUSY` | `/mask`·`/mask/file`이 처리 중 1건 + 대기 `MAX_QUEUE`건(기본 6)을 넘음. `Retry-After` 헤더(초) 뒤 다시 보냄 |
 | 500 | `INTERNAL_ERROR` | 처리 중 예외. 메시지에 예외 내용을 넣지 않음 |
+
+**API 서버가 아닌 곳에서 오는 응답은 이 형식이 아닙니다.** 클라이언트(UI·채점 스크립트)는 본문이 JSON이 아니어도 HTTP 상태 코드로 처리해야 합니다.
+
+| HTTP | 보내는 곳 | 상황 |
+| --- | --- | --- |
+| 403 | WAF | IP별 요청 횟수 제한을 넘음. 잠시 뒤 다시 보냄 |
+| 502 | ALB | 대상 Task 연결 실패 (Task 교체 중 등) |
+| 503 | ALB | 정상(healthy) 대상 Task가 하나도 없음 (본문이 JSON이 아니면 앱의 `MODEL_NOT_READY`·`SERVER_BUSY`와 구분) |
+| 504 | ALB | 응답이 ALB 유휴 제한(60초) 안에 오지 않음 |
 
 ---
 
@@ -275,6 +287,7 @@ curl -X POST http://localhost:8000/mask/file -F "file=@contract.txt"
 
 ## 변경 이력
 
+- **v0.3 (12/2 확정, 초안 강선우)**: 인증(`X-API-Key`, 401 `INVALID_API_KEY`), 과부하 거절(503 `SERVER_BUSY` + `Retry-After`), Base URL을 ALB 주소로(HTTP, IP 제한), S3 날짜는 UTC, ECS에서 `S3_BUCKET`·`API_KEY` 필수, ALB·WAF가 직접 내는 403·502·503·504는 JSON 형식이 아님(5절)
 - **v0.2.1 (11/28)**: `/mask/file` 디코딩 기준 명시 (`utf-8-sig`, 줄바꿈 유지). PR #23 리뷰에서 UI 강조 위치가 어긋날 수 있는 문제 발견
 - **v0.2 (11/24 확정)**: PR #2 리뷰 반영. 리뷰 항목 4개 결정(422 미기록, 파일 5,000자 제한, `entities` 항상 포함, 정규식 우선 + 겹친 부분만 잘라냄), 같은 종류 인접 구간 합침, 위치 코드포인트 기준, `INVALID_REQUEST_ID` 시 서버 생성 id, 로컬 모드, DynamoDB `created_at`·`s3_key`, v0 `/health`, 채점 기준(7절) 추가
 - **v0.1 (11/23)**: 초안
