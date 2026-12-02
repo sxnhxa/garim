@@ -30,14 +30,22 @@ from app.address_detect import detect_address
 from app.regex_detect import detect
 
 API_DIR = Path(__file__).resolve().parent.parent
-# v0 = 정규식만, v1 = 자체 학습 NER + 정규식. 기준선(baseline)은 아직 없다
+# v0 = 정규식만, baseline = 공개 NER의 인물(PS) + v0 정규식(주소 포함), v1 = 자체 학습 NER + 정규식
 MODEL_VERSION = os.getenv("MODEL_VERSION") or "v0"
-if MODEL_VERSION not in ("v0", "v1"):
-    raise SystemExit(f"MODEL_VERSION은 v0 또는 v1이어야 합니다: {MODEL_VERSION!r}")
+if MODEL_VERSION not in ("v0", "baseline", "v1"):
+    raise SystemExit(f"MODEL_VERSION은 v0·baseline·v1 중 하나여야 합니다: {MODEL_VERSION!r}")
 MODEL_DIR = Path(os.getenv("MODEL_DIR") or API_DIR / "models" / "pii-ner" / "v1")
 # 레포에 고정한 v1 모델 파일 sha256(S3 models/pii-ner/v1/SHA256SUMS와 같은 바이트). 적재 전에 이것과 대조한다
 MODEL_SUMS = API_DIR / "model-v1.sha256"
-ner = None  # v1: 백그라운드 적재가 끝나면 app.ner.NerModel
+# 기준선: 3버전 비교(v0·기준선·v1) 채점 전용, 배포하지 않는다. Hugging Face 공개 모델을 커밋으로 고정해 받고
+# model-baseline.sha256과 대조한다. 라이선스 표기가 없어서 가중치를 레포·S3·이미지에 넣지 않는다
+BASELINE_REPO = "Leo97/KoELECTRA-small-v3-modu-ner"
+BASELINE_REV = "bb9d562674e260712d9779f140ff5564a9e44d36"
+BASELINE_SUMS = API_DIR / "model-baseline.sha256"
+# 이 모델은 한 번에 넣는 길이가 길수록 이름을 놓친다. 가짜 글 4종에서 이름을 덮은 비율이 v1과 같은 160토큰 창은
+# 0.48~0.57, 8토큰 창(3토큰 겹침)은 0.93~0.96이었다. 고른 과정과 시도한 설정 전부는 api/README.md "기준선"
+BASELINE_WINDOW, BASELINE_STRIDE = 8, 3
+ner = None  # v1·기준선: 백그라운드 적재가 끝나면 app.ner.NerModel
 MAX_CHARS = int(os.getenv("MAX_CHARS", "5000"))
 MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", "102400"))
 # 비어 있으면 로컬 모드(명세 0절): 저장·중복 검사를 건너뛰고 /results는 항상 404
@@ -67,14 +75,29 @@ LABELS = {
     "PHONE": "[전화번호]", "EMAIL": "[이메일]", "ACCOUNT": "[계좌번호]",
 }
 
+def baseline_dir() -> Path:
+    """기준선 모델을 HF 기본 캐시에 받고(있으면 그대로) 그 폴더를 돌려준다. 첫 실행만 인터넷이 필요하다.
+    받는 파일은 sha256 목록의 6개뿐이다(피클 .bin 제외). allow_patterns를 빼면 캐시가 있어도 오프라인에서 실패하고,
+    local_dir로 받으면 그 폴더에 .cache가 생겨 verify가 막는다."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.utils import disable_progress_bars
+
+    disable_progress_bars()  # 진행바가 JSON 아닌 줄로 로그에 섞인다
+    files = [line.split("  ", 1)[1] for line in BASELINE_SUMS.read_text(encoding="utf-8").splitlines()]
+    return Path(snapshot_download(BASELINE_REPO, revision=BASELINE_REV, allow_patterns=files))
+
+
 def load_ner() -> None:
-    """v1 모델 적재(백그라운드 스레드). 실패하면 프로세스를 끝낸다: 모델 없는 서버가 503만 내며 떠 있는 것보다
+    """v1·기준선 모델 적재(백그라운드 스레드). 실패하면 프로세스를 끝낸다: 모델 없는 서버가 503만 내며 떠 있는 것보다
     ECS가 작업을 다시 띄우고 로그에 이유가 남는 게 낫다. 이 로그에는 입력이 섞일 일이 없다(요청 전에 도는 일)."""
     global ner
     start = time.perf_counter()
     try:
         from app.ner import NerModel
-        loaded = NerModel(MODEL_DIR, MODEL_SUMS)
+        if MODEL_VERSION == "v1":
+            loaded = NerModel(MODEL_DIR, MODEL_SUMS)
+        else:
+            loaded = NerModel(baseline_dir(), BASELINE_SUMS, BASELINE_WINDOW, BASELINE_STRIDE)
         loaded.predict("준비 확인")  # 첫 추론이 느리다(0.4초). 실제 첫 요청 대신 여기서 치른다
     except BaseException as exc:
         print(json.dumps({"timestamp": utc_now(), "event": "MODEL_LOAD_FAILED", "model_version": MODEL_VERSION,
@@ -88,7 +111,7 @@ def load_ner() -> None:
 @asynccontextmanager
 async def lifespan(app):
     # 명세 4절: 서버를 먼저 띄우고 모델은 백그라운드로 적재한다. 그동안 /health는 503 loading, /mask는 503 MODEL_NOT_READY
-    if MODEL_VERSION == "v1":
+    if MODEL_VERSION != "v0":
         threading.Thread(target=load_ner, name="load-ner", daemon=True).start()
     yield
 
@@ -293,7 +316,7 @@ def apply_masks(text: str, entities: list[dict]) -> str:
 def mask_text(request: Request, text: str) -> dict:
     # /mask와 /mask/file이 같이 쓴다. latency_ms는 여기(검증)부터 마스킹 끝까지(명세 1절)
     start = time.perf_counter()
-    if MODEL_VERSION == "v1" and ner is None:
+    if MODEL_VERSION != "v0" and ner is None:
         raise ApiError(503, "MODEL_NOT_READY", "모델을 불러오는 중입니다. 잠시 후 다시 시도해 주세요.")
     try:
         # 짝 없는 서로게이트(JS에서 이모지를 반만 자른 경우)는 응답을 만들 때 500이 난다 → 형식 오류로 막는다
@@ -308,8 +331,13 @@ def mask_text(request: Request, text: str) -> dict:
     found = detect(text)
     if MODEL_VERSION == "v1":  # 명세 0절: 이름·주소는 NER. 정규식과 겹친 부분은 정규식이 가져간다
         found += cut_regex_overlaps(text, ner.predict(text), found)
-    else:  # v0: 주소는 도로명 정규식
+    else:  # v0·기준선: 주소는 도로명 정규식
         found += detect_address(text, found)
+        if MODEL_VERSION == "baseline":
+            # 공개 모델 15개 태그 중 PS(인물)만 이름으로 쓴다. 주소 정규식과 겹친 부분도 정규식이 가져간다(규칙 1).
+            # 이름을 앞세우면 도로명 속 인명("세종대로"의 세종)에 주소 후보가 통째로 버려져 주소가 노출된다
+            names = [dict(s, type="NAME") for s in ner.predict(text) if s["type"] == "PS"]
+            found += cut_regex_overlaps(text, names, found)
     entities = merge_same_type(text, found)
     masked = apply_masks(text, entities)
     request.state.entity_counts = dict(Counter(e["type"] for e in entities))

@@ -154,6 +154,7 @@ def test_load_failure_exits(monkeypatch, tmp_path, capsys):
         raise Exited(code)
 
     monkeypatch.setattr(main.os, "_exit", fake_exit)
+    monkeypatch.setattr(main, "MODEL_VERSION", "v1")
     monkeypatch.setattr(main, "MODEL_DIR", tmp_path)  # 모델 파일 없음
     monkeypatch.setattr(main, "ner", None)
     with pytest.raises(Exited, match="1"):
@@ -226,7 +227,7 @@ def test_to_spans_joins_across_zero_width():
 
 
 def test_bad_model_version_refuses_to_start():
-    env = dict(os.environ, MODEL_VERSION="baseline")
+    env = dict(os.environ, MODEL_VERSION="v2")
     proc = subprocess.run([sys.executable, "-c", "import app.main"], env=env, capture_output=True, text=True,
                           cwd=main.API_DIR)
     assert proc.returncode != 0 and "MODEL_VERSION" in proc.stderr
