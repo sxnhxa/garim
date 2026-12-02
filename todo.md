@@ -8,7 +8,7 @@
 | 레포 | 공개 | 누가 | 내용 |
 | --- | --- | --- | --- |
 | [sxnhxa/garim](https://github.com/sxnhxa/garim) | public | 전원 | API, UI, 채점 스크립트, 배포 설정, 문서 |
-| sxnhxa/garim-train | **private** | 강선우, 김승하 | 학습 문장 템플릿, 학습셋 생성 코드, Colab 노트북 |
+| sxnhxa/garim-train | **private** | 강선우, 김승하 | 학습 문장 템플릿, 학습셋 생성 코드, Kaggle 학습 노트북 |
 
 평가셋을 만드는 사람(윤경화)이 학습 문장을 보면, 비슷한 문장으로 평가셋을 만들게 되기 쉽습니다. 그러면 모델이 학습 문장을 외웠을 뿐인데 점수가 높게 나옵니다. 그래서 **학습 쪽은 별도 private 레포로 분리**하고, 윤경화는 처음부터 접근 권한을 받지 않습니다.
 
@@ -58,10 +58,10 @@ UI(윤경화)와 채점(윤경화)이 API 응답 형식에 의존하므로 **이
 ### garim-train: 학습
 - [ ] KLUE NER 변환: PS → NAME, 나머지 태그 → O
 - [ ] Faker(ko_KR) 이름·주소 템플릿 문장 생성 → 학습셋 **train-v1**을 S3 `train/v1/`에 업로드
-- [ ] Colab 노트북: klue/roberta-small 토큰 분류 파인튜닝 (B/I-NAME, B/I-ADDRESS, O)
+- [ ] Kaggle 노트북(Colab에서 변경, T4 GPU): klue/roberta-small 토큰 분류 파인튜닝 (B/I-NAME, B/I-ADDRESS, O)
 - [ ] 에폭별 손실·검증 F1, 하이퍼파라미터 기록
 - [ ] 결과 가중치·토크나이저 + sha256 → S3 `models/pii-ner/v1/`
-- [ ] **AWS 키는 Colab Secrets에만**. 키는 김승하에게 따로 받음. 노트북 코드, 출력 셀, 카톡에 남기지 않기
+- [ ] **AWS 키는 Kaggle Secrets에만**. 키는 김승하에게 따로 받음. 노트북 코드, 출력 셀, 카톡에 남기지 않기
 - 학습 마감: **13주차 안**. 늦어지면 기준선으로 먼저 배포합니다 (API 계약은 같고 `model_version`만 바뀜)
 
 **하지 말 것**: 평가셋 문장을 보거나 요청하지 않기. 점수는 윤경화에게 받습니다.
