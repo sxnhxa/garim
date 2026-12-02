@@ -403,14 +403,21 @@ def aws_error(code, op):
 class FakeDdb:
     """boto3 dynamodb 클라이언트 중 앱이 쓰는 두 호출만. 인자 이름이 틀리면 TypeError로 드러난다"""
     def __init__(self):
-        self.items, self.fail = {}, None
+        self.items, self.fail, self.puts = {}, None, []
 
-    def put_item(self, TableName, Item, ConditionExpression):
-        assert (TableName, ConditionExpression) == ("garim-requests", "attribute_not_exists(request_id)")
+    def put_item(self, TableName, Item, ConditionExpression=None, ExpressionAttributeNames=None,
+                 ExpressionAttributeValues=None):
+        assert TableName == "garim-requests"
+        self.puts.append(Item["status"]["S"])
         if self.fail:
             raise aws_error(self.fail, "PutItem")
-        if Item["request_id"]["S"] in self.items:
-            raise aws_error("ConditionalCheckFailedException", "PutItem")
+        old = self.items.get(Item["request_id"]["S"])
+        if ConditionExpression is not None:
+            # 앱이 쓰는 조건은 이것 하나: 없거나 PENDING이면 쓴다
+            assert (ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues) == (
+                "attribute_not_exists(request_id) OR #s = :pending", {"#s": "status"}, {":pending": {"S": "PENDING"}})
+            if old and old["status"]["S"] != "PENDING":
+                raise aws_error("ConditionalCheckFailedException", "PutItem")
         self.items[Item["request_id"]["S"]] = Item
 
     def get_item(self, TableName, Key, ConsistentRead):
@@ -567,3 +574,43 @@ def test_ecs_requires_storage_and_key(env, ok):
     assert (proc.returncode == 0) is ok
     if not ok:
         assert "S3_BUCKET과 API_KEY" in proc.stderr
+
+
+def test_store_writes_pending_then_success(aws):
+    ddb, s3 = aws
+    rid = str(uuid.uuid4())
+    assert client.post("/mask", json={"text": "안녕", "request_id": rid}).status_code == 200
+    assert ddb.puts == ["PENDING", "SUCCESS"] and ddb.items[rid]["status"]["S"] == "SUCCESS"
+
+
+def test_retry_after_s3_failure_succeeds(aws):
+    # S3가 실패해 PENDING으로 남은 id는 같은 id로 다시 보내면 처리된다(영원히 409가 되면 안 됨)
+    ddb, s3 = aws
+    rid = str(uuid.uuid4())
+    s3.fail = True
+    assert_error(client.post("/mask", json={"text": SECRET, "request_id": rid}), 500, "INTERNAL_ERROR", rid)
+    assert ddb.items[rid]["status"]["S"] == "PENDING"
+    assert_error(client.get("/results/" + rid), 404, "RESULT_NOT_FOUND", rid)  # PENDING은 조회에 안 보인다
+    s3.fail = False
+    body = client.post("/mask", json={"text": SECRET, "request_id": rid}).json()
+    assert body["status"] == "SUCCESS" and ddb.items[rid]["status"]["S"] == "SUCCESS"
+    assert client.get("/results/" + rid).json()["masked_text"] == body["masked_text"]
+
+
+def test_sdk_retry_of_own_pending_write_is_not_409(aws):
+    # 첫 PutItem이 실제로는 성공했는데 응답만 늦어 SDK가 다시 보낸 경우 = 같은 id의 PENDING이 이미 있음
+    ddb, s3 = aws
+    rid = str(uuid.uuid4())
+    ddb.items[rid] = {"request_id": {"S": rid}, "status": {"S": "PENDING"}}
+    assert client.post("/mask", json={"text": "안녕", "request_id": rid}).status_code == 200
+
+
+def test_non_ascii_api_key_refused():
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items() if k not in ("S3_BUCKET", "ECS_CONTAINER_METADATA_URI_V4")}
+    env.update(API_KEY="키값", MODEL_VERSION="v0", PYTHONIOENCODING="utf-8")
+    proc = subprocess.run([sys.executable, "-c", "import app.main"], env=env, capture_output=True, text=True,
+                          cwd=main.API_DIR, encoding="utf-8")
+    assert proc.returncode != 0 and "ASCII" in proc.stderr

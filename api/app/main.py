@@ -45,8 +45,10 @@ S3_BUCKET = os.getenv("S3_BUCKET") or ""
 DDB_TABLE = os.getenv("DDB_TABLE") or "garim-requests"
 # 비어 있으면 키 검사를 하지 않는다(로컬·pytest). 배포에서는 SSM → Task Definition secrets로 넣는다
 API_KEY = os.getenv("API_KEY") or ""
-# 처리 중 1건 + 대기 MAX_QUEUE건을 넘으면 바로 503 SERVER_BUSY. (MAX_QUEUE+1) × 최악 처리 시간(1 vCPU 8초)이
-# ALB 유휴 제한 60초 안에 들어오게 6 (docs/cloud-ops-plan.md 2절). Fargate에서 다시 재서 맞춘다
+if not API_KEY.isascii():  # 헤더는 latin-1로 풀려서 ASCII 밖 키는 맞는 값을 보내도 항상 401이 된다
+    raise SystemExit("API_KEY는 ASCII 문자만 쓸 수 있습니다.")
+# 처리 중 1건 + 대기 MAX_QUEUE건을 넘으면 바로 503 SERVER_BUSY. 6은 #32의 잠정값이고, 저장 시간까지 넣은 식(아래 _aws)과
+# Fargate 실측으로 확정한다(docs/cloud-ops-plan.md 2절)
 MAX_QUEUE = int(os.getenv("MAX_QUEUE", "6"))
 # ECS(Fargate 1.4+)는 모든 컨테이너에 이 변수를 넣는다. 거기서 설정 하나를 빠뜨리면 저장이나 인증이 소리 없이
 # 꺼진 채 정상 응답하게 된다 → 아예 안 뜨게 해서 배포가 실패로 드러나게 한다
@@ -54,9 +56,10 @@ if os.getenv("ECS_CONTAINER_METADATA_URI_V4") and not (S3_BUCKET and API_KEY):
     raise SystemExit("ECS에서는 S3_BUCKET과 API_KEY가 둘 다 있어야 합니다.")
 s3 = ddb = None
 if S3_BUCKET:
-    # 클라이언트는 스레드 안전하다(resource는 아님). 기본 시간 제한 60초는 ALB 유휴 제한과 같아서 짧게 잡는다
+    # 클라이언트는 스레드 안전하다(resource는 아님). 저장은 대기 슬롯을 잡은 채 돌아서 그 시간도 ALB 유휴 제한 60초
+    # 안에 들어가야 한다: (MAX_QUEUE+1) × 최악 추론 + 최악 저장(호출 3번 × 시도 2번 × (연결 1초 + 읽기 2초)) ≤ 60초
     _aws = {"region_name": os.getenv("AWS_REGION") or "ap-northeast-2",
-            "config": Config(connect_timeout=2, read_timeout=5, retries={"mode": "standard", "max_attempts": 3})}
+            "config": Config(connect_timeout=1, read_timeout=2, retries={"mode": "standard", "max_attempts": 2})}
     s3, ddb = boto3.client("s3", **_aws), boto3.client("dynamodb", **_aws)
 INVALID_REQUEST_MESSAGE = "요청 형식이 올바르지 않습니다."
 LABELS = {
@@ -329,8 +332,11 @@ def mask_text(request: Request, text: str) -> dict:
 
 def store(result: dict) -> None:
     """성공한 요청만 기록한다(명세 3절). 원문은 어디에도 넣지 않는다.
-    DynamoDB 조건부 쓰기로 request_id를 먼저 차지한 뒤 S3에 쓴다. 순서를 바꾸면 같은 id로 다시 온 요청이
-    409를 받기 전에 원래 요청의 마스킹본을 덮어쓴다."""
+    ① DynamoDB에 PENDING으로 request_id를 차지 → ② S3에 마스킹본 → ③ 같은 기록을 SUCCESS로 덮어쓴다.
+    - 이미 SUCCESS인 id만 409다. 그래서 S3가 실패해 PENDING으로 남은 id는 같은 id로 다시 보내면 처리되고,
+      ①이 실제로는 성공했는데 응답만 늦어 SDK가 다시 보낸 경우도 자기 PENDING에 걸리지 않는다.
+    - S3보다 먼저 쓰는 이유: 순서를 바꾸면 이미 처리된 id로 다시 온 요청이 409를 받기 전에 원래 마스킹본을 덮어쓴다.
+    - 셋 다 PutItem이라 작업 역할 권한(PutItem·GetItem)을 늘리지 않는다."""
     rid = result["request_id"]
     key = f"masked/{result['created_at'][:10]}/{rid}.txt"  # 날짜는 UTC(created_at과 같은 기준)
     item = {
@@ -344,14 +350,18 @@ def store(result: dict) -> None:
         "s3_key": {"S": key},
     }
     try:
-        ddb.put_item(TableName=DDB_TABLE, Item=item, ConditionExpression="attribute_not_exists(request_id)")
+        ddb.put_item(TableName=DDB_TABLE, Item={**item, "status": {"S": "PENDING"}},
+                     ConditionExpression="attribute_not_exists(request_id) OR #s = :pending",
+                     ExpressionAttributeNames={"#s": "status"},  # status는 DynamoDB 예약어
+                     ExpressionAttributeValues={":pending": {"S": "PENDING"}})
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
         raise ApiError(409, "DUPLICATE_REQUEST_ID", "이미 처리된 request_id입니다.")
-    # ponytail: 여기서 S3가 실패하면 기록만 남고(500) 조회 때 masked_text가 null이다. 작업 역할에 DeleteItem이 없어 되돌리지 않는다
     s3.put_object(Bucket=S3_BUCKET, Key=key, Body=result["masked_text"].encode("utf-8"),
                   ContentType="text/plain; charset=utf-8")
+    # ponytail: 같은 id가 동시에 두 번 오면 둘 다 PENDING을 지나 나중 것이 이긴다. 클라이언트가 id를 재사용하는 버그라 막지 않는다
+    ddb.put_item(TableName=DDB_TABLE, Item=item)
 
 
 class MaskRequest(BaseModel):
@@ -390,7 +400,8 @@ def results(request_id: str, request: Request):
     if S3_BUCKET:  # 로컬 모드는 기록이 없어서 항상 404(명세 0절)
         # 방금 쓴 기록도 바로 보이게 강한 일관성으로 읽는다
         item = ddb.get_item(TableName=DDB_TABLE, Key={"request_id": {"S": request_id}}, ConsistentRead=True).get("Item")
-    if not item:
+    # 저장 중이거나 S3에서 실패해 PENDING으로 남은 기록은 성공 기록이 아니라서 없는 것으로 본다
+    if not item or item["status"]["S"] != "SUCCESS":
         raise ApiError(404, "RESULT_NOT_FOUND", "처리 기록이 없습니다.")
     try:
         masked = s3.get_object(Bucket=S3_BUCKET, Key=item["s3_key"]["S"])["Body"].read().decode("utf-8")

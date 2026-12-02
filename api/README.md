@@ -59,11 +59,11 @@ MODEL_VERSION=v1 uvicorn app.main:app --port 8000 --no-access-log
 ### ECS·Fargate에 올릴 때 (승하)
 
 - 컨테이너 포트 8000. 이미지에 `MODEL_VERSION=v1`, `MODEL_DIR`, `OMP_NUM_THREADS=1`이 들어 있다. 2 vCPU로 올리면 Task Definition에서 `OMP_NUM_THREADS=2`로 바꾼다.
-- Task Definition에 넣을 것: 환경 변수 `S3_BUCKET`, `DDB_TABLE`(기본 `garim-requests`), `AWS_REGION`(기본 `ap-northeast-2`), 비밀 `API_KEY`(SSM Parameter Store SecureString → `secrets`의 `valueFrom`). 선택 `MAX_QUEUE`(기본 6).
+- Task Definition에 넣을 것: 환경 변수 `S3_BUCKET`, `DDB_TABLE`(기본 `garim-requests`), `AWS_REGION`(기본 `ap-northeast-2`), 비밀 `API_KEY`(SSM Parameter Store SecureString → `secrets`의 `valueFrom`, ASCII 문자만. 아니면 서버가 안 뜬다). 선택 `MAX_QUEUE`(기본 6).
   - ECS 위에서(`ECS_CONTAINER_METADATA_URI_V4`가 있으면) `S3_BUCKET`이나 `API_KEY`가 비어 있으면 서버가 뜨지 않는다(종료 코드 1, "ECS에서는 S3_BUCKET과 API_KEY가 둘 다 있어야 합니다."). 설정 하나를 빠뜨리면 저장이나 인증이 소리 없이 꺼진 채 정상 응답하게 되는 걸 막는다.
-  - AWS 호출은 연결 2초·읽기 5초, 최대 3번 시도. 실패하면 500 `INTERNAL_ERROR`(로그 `exception`에 `ClientError` 등 클래스 이름만).
+  - AWS 호출은 연결 1초·읽기 2초, 최대 2번 시도. 요청 하나에 DynamoDB 2번 + S3 1번이라 최악 약 18초다. 실패하면 500 `INTERNAL_ERROR`(로그 `exception`에 `ClientError` 등 클래스 이름만).
 - CMD에 `--timeout-keep-alive 65`가 들어 있다. ALB 유휴 제한(기본 60초)보다 길어야 uvicorn이 먼저 닫은 연결로 ALB가 요청을 보내는 502가 안 난다. ALB 유휴 제한을 바꾸면 이 값도 +5초로 바꾼다. 로컬에서 같은 연결로 10초 뒤 다시 보냈을 때 기본값(5초)은 끊기고 65초는 이어졌다.
-- 처리 중 1건 + 대기 `MAX_QUEUE`건을 넘는 `/mask`·`/mask/file` 요청은 본문을 읽기 전에 503 `SERVER_BUSY` + `Retry-After: 2`로 바로 돌려보낸다. 6은 (6+1) × 최악 8초 = 56초가 ALB 유휴 제한 60초 안에 들어오게 잡은 값이다(docs/cloud-ops-plan.md 2절). Fargate에서 최악 처리 시간을 다시 재서 맞춘다.
+- 처리 중 1건 + 대기 `MAX_QUEUE`건을 넘는 `/mask`·`/mask/file` 요청은 본문을 읽기 전에 503 `SERVER_BUSY` + `Retry-After: 2`로 바로 돌려보낸다. 6은 #32의 잠정값이다. 저장도 슬롯을 잡은 채 돌아서 시간 식은 (MAX_QUEUE+1) × 최악 추론 + 최악 저장 ≤ ALB 유휴 제한 60초다. 로컬 숫자로는 5,000자 보통 글(4.6초)이면 7 × 4.6 + 18 ≈ 50초로 들어오지만, 한자만 5,000자(8초)에 AWS 저장까지 최악이면 7 × 8 + 18 = 74초로 넘는다. Fargate에서 추론·저장 시간을 재서 N을 확정한다(docs/cloud-ops-plan.md 2절).
 - 서버가 먼저 뜨고 모델은 백그라운드로 적재한다. 적재 중 `/health`는 503 loading, `/mask`는 503 `MODEL_NOT_READY`.
   - `docker run --cpus=1 --memory=2g` 실측 적재 4.3초. 컨테이너 헬스 체크 예: `CMD-SHELL, python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"`(503이면 실패로 끝남), startPeriod 60초 이상.
 - 적재에 실패하면(파일 sha256 불일치 등) `{"event": "MODEL_LOAD_FAILED", "exception": ..., "message": ...}` 한 줄을 남기고 종료 코드 1로 끝난다. 성공하면 `{"event": "MODEL_LOADED", "model_sha256": ..., "load_ms": ...}`. 두 줄 다 `status` 필드가 없어서 success/error 지표 필터에 안 잡힌다.
@@ -122,7 +122,10 @@ GARIM_API_KEY=<키> .venv-load/Scripts/locust -f api/loadtest/locustfile.py --ho
 - (명세 v0.3 초안) 503 `SERVER_BUSY` + `Retry-After: 2`(위 "ECS·Fargate에 올릴 때").
 - 401 `INVALID_API_KEY`·503 `SERVER_BUSY`는 본문을 읽기 전에 거절해서 응답 `request_id`가 보낸 값이 아니라 서버가 새로 만든 값이다. 요청 로그의 `endpoint`는 null이다(라우터에 닿기 전이라 경로 모양을 모른다).
 - S3 마스킹본 경로의 날짜는 UTC(`created_at`과 같은 기준)다. 한국 시각 오전 9시 전 요청은 전날 날짜 폴더에 들어간다.
-- DynamoDB에 먼저 쓰고(조건부 쓰기로 request_id 차지) 그다음 S3에 쓴다. S3 쓰기만 실패하면 500이고 기록은 남아서 `/results`의 `masked_text`가 null이다. 작업 역할에 DeleteItem이 없어 되돌리지 않는다.
+- 저장 순서: DynamoDB에 `status: PENDING`으로 request_id를 차지(없거나 PENDING일 때만 쓰는 조건부 쓰기) → S3 마스킹본 → 같은 기록을 `SUCCESS`로 덮어씀. 409는 이미 `SUCCESS`인 id에만 난다.
+  - S3가 실패하면 500이고 기록은 PENDING으로 남는다. 같은 id로 다시 보내면 정상 처리된다(PENDING인 동안 `/results`는 404).
+  - 첫 쓰기가 실제로는 성공했는데 응답만 늦어 SDK가 다시 보내도 자기 PENDING이라 409가 안 난다.
+  - 세 번 다 PutItem이라 작업 역할 권한(PutItem·GetItem)은 그대로다. 같은 id가 동시에 두 번 오면 둘 다 처리되고 나중 것이 남는다(클라이언트가 id를 재사용하는 경우라 막지 않음).
 - 404·405 오류 코드는 `NOT_FOUND`·`METHOD_NOT_ALLOWED`다(명세 코드표에 없어서 HTTP 상태 이름을 씀).
 - 주소 끝 슬래시(`/mask/`)는 다른 주소로 넘기지 않고 404다.
 - `/health`는 성공 요청과 v1 적재 중 503 loading에 요청 로그를 남기지 않는다(ECS 헬스 체크가 로그와 지표를 덮지 않게). `/health`로 온 다른 오류(405 등)는 남긴다.
