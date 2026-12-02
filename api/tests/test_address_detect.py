@@ -167,6 +167,10 @@ def test_detail_after_number_kept():
     ("테헤란로 123 (누가 받든 괜찮아요, 010-1234-5678)", ["테헤란로 123"]),
     ("테헤란로 123 (경비실 앞이면 돼요, 010-1234-5678)", ["테헤란로 123"]),
     ("테헤란로 123 (수령인 김철수, 제가 받아요, 010-1234-5678)", ["테헤란로 123"]),
+    # 괄호 안 리·읍·면은 받지 않는다(참고항목에 안 들어감): "~리" 부사·이름, "~면" 어미
+    ("테헤란로 123 (미리 연락 주세요, 010-1234-5678)", ["테헤란로 123"]),
+    ("테헤란로 123 (벨 누르면 안 돼요, 010-1234-5678)", ["테헤란로 123"]),
+    ("테헤란로 123 (수령인 박유리, 010-1234-5678)", ["테헤란로 123"]),
     # 남길 낱말만 남긴다(괄호 안 전체가 아니라)
     ("테헤란로 123 (수령인 김철수, 역삼동 근처, 010-1234-5678)", ["테헤란로 123", "역삼동"]),
     # 한계(README): 동·리로 끝나는 이름은 동·리 이름과 구분할 수 없어서 주소로 가려진다
@@ -177,9 +181,10 @@ def test_33_exposures(text, want):
     addr = detect_address(text, nums)
     assert [text[a["start"]:a["end"]] for a in addr] == want
     assert not any(a["start"] < n["end"] and n["start"] < a["end"] for a in addr for n in nums)  # 번호는 번호로 남는다
-    if "김철수" in text:  # 이름은 어떤 주소 구간에도 들어가지 않는다(기준선에서 NER 이름이 주소에 잘려 나가지 않게)
-        s = text.index("김철수")
-        assert not any(a["start"] < s + 3 and s < a["end"] for a in addr)
+    for name in ("김철수", "박유리"):  # 이름은 어떤 주소 구간에도 들어가지 않는다(기준선에서 NER 이름이 주소에 잘려 나가지 않게)
+        if name in text:
+            s = text.index(name)
+            assert not any(a["start"] < s + 3 and s < a["end"] for a in addr)
 
 
 def test_no_slow_input():
