@@ -78,8 +78,9 @@ def _ok(m):
 DETAIL_RE = re.compile(r"(?:\d{1,4}|[A-Za-z가나다라마바])(?:동|호|층)")
 DETAILS_RE = re.compile(rf"(?:{DETAIL_TAIL})+")
 GAP_AFTER_RE = re.compile(r",? {0,2}")
-# 괄호 안에서 번호 앞에 있어도 주소인 말: 동·가·리·읍·면 이름, 건물 이름("(역삼동, 010-…)", "(그린빌딩, 010-…)")
-PAREN_KEEP_RE = re.compile(rf"[가-힣]+(?:동|가|리|읍|면|{BUILDING})(?![가-힣])")
+# 괄호 안에서 번호 앞에 있어도 주소인 낱말("(역삼동, 010-…)", "(그린빌딩, 010-…)"): 동·리·읍 이름, "학동5가" 꼴, 면 이름(어미
+# "~시면·~이면" 등은 뺀다), 건물 이름. 맞은 낱말만 남긴다. 괄호 안 전체를 남기면 "(제가 받아요, 010-…)" 같은 메모와 이름까지 가려진다
+PAREN_KEEP_RE = re.compile(rf"(?:[가-힣]+(?:동|리|읍|(?<![시으하러되라다보이])면)|[가-힣]+\d{{1,2}}가|[가-힣A-Za-z0-9]*(?:{BUILDING}))(?![가-힣])")
 
 
 def detect_address(text: str, taken: list[dict]) -> list[dict]:
@@ -123,8 +124,7 @@ def detect_address(text: str, taken: list[dict]) -> list[dict]:
             if i == 0:
                 paren = norm.rfind("(", ps, pe)
                 if paren > norm.rfind(")", ps, pe) and not DETAIL_RE.search(norm, paren, pe):  # "(101동 202호, 010-…)"는 동호까지 남긴다
-                    if PAREN_KEEP_RE.search(norm, paren, pe):
-                        kept.append((paren + 1, pe))
+                    kept += [m.span() for m in PAREN_KEEP_RE.finditer(norm, paren, pe)]
                     pe = paren
             elif not DETAIL_RE.search(norm, ps, pe):
                 continue
