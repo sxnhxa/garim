@@ -33,9 +33,10 @@ python eval/compare.py ~/eval/results/v0-A.json ~/eval/results/v0-B.json
 | `--allow-remote` | localhost가 아닌 API 허용 (평가셋 문장이 저장될 수 있음) |
 | 환경 변수 `GARIM_API_KEY` | 키 검사를 켠 서버면 `X-API-Key`로 보냄 (로컬 모드는 보통 비움) |
 
-- v1은 `/health`가 200이 될 때까지 최대 120초 기다린 뒤 보냅니다. 요청 timeout은 60초입니다.
+- v1·기준선은 모델 적재가 끝나 `/health`가 200이 될 때까지 최대 120초 기다린 뒤 보냅니다. 요청 timeout은 60초입니다.
 - 연결 실패·429·500·502·503·504는 `Retry-After`(없으면 2초)만큼 기다렸다 최대 5번 다시 보냅니다. 본문이 JSON이 아니어도(ALB·WAF 응답, 명세 v0.3 5절) 상태 코드로 처리합니다. 422처럼 입력 문제인 응답은 다시 보내지 않습니다.
 - v1 채점에 필요한 모델 파일은 `garim-eval-uploader` 키로 받습니다 (`models/pii-ner/*` 읽기, #28).
+- 기준선(`MODEL_VERSION=baseline`)은 키가 필요 없습니다. 첫 실행 때 서버가 Hugging Face에서 공개 모델을 받습니다(인터넷 필요, 약 57MB, [api/README.md](../api/README.md) "기준선"). 채점 전에 `/health`의 `model_sha256`이 `c7613112988b`인지 확인합니다.
 
 ## 판정 규칙 (명세 7절)
 
