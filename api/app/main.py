@@ -2,6 +2,7 @@
 
 원문 보호: 입력 원문은 어떤 응답·로그에도 넣지 않는다. 오류 응답도 받은 값을 돌려주지 않는다.
 """
+import hmac
 import json
 import logging
 import os
@@ -15,6 +16,9 @@ from datetime import datetime, timezone
 from http import HTTPMethod, HTTPStatus
 from pathlib import Path
 
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
 from fastapi import FastAPI, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -36,6 +40,27 @@ MODEL_SUMS = API_DIR / "model-v1.sha256"
 ner = None  # v1: 백그라운드 적재가 끝나면 app.ner.NerModel
 MAX_CHARS = int(os.getenv("MAX_CHARS", "5000"))
 MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", "102400"))
+# 비어 있으면 로컬 모드(명세 0절): 저장·중복 검사를 건너뛰고 /results는 항상 404
+S3_BUCKET = os.getenv("S3_BUCKET") or ""
+DDB_TABLE = os.getenv("DDB_TABLE") or "garim-requests"
+# 비어 있으면 키 검사를 하지 않는다(로컬·pytest). 배포에서는 SSM → Task Definition secrets로 넣는다
+API_KEY = os.getenv("API_KEY") or ""
+if not API_KEY.isascii():  # 헤더는 latin-1로 풀려서 ASCII 밖 키는 맞는 값을 보내도 항상 401이 된다
+    raise SystemExit("API_KEY는 ASCII 문자만 쓸 수 있습니다.")
+# 처리 중 1건 + 대기 MAX_QUEUE건을 넘으면 바로 503 SERVER_BUSY. 6은 #32의 잠정값이고, 저장 시간까지 넣은 식(아래 _aws)과
+# Fargate 실측으로 확정한다(docs/cloud-ops-plan.md 2절)
+MAX_QUEUE = int(os.getenv("MAX_QUEUE", "6"))
+# ECS(Fargate 1.4+)는 모든 컨테이너에 이 변수를 넣는다. 거기서 설정 하나를 빠뜨리면 저장이나 인증이 소리 없이
+# 꺼진 채 정상 응답하게 된다 → 아예 안 뜨게 해서 배포가 실패로 드러나게 한다
+if os.getenv("ECS_CONTAINER_METADATA_URI_V4") and not (S3_BUCKET and API_KEY):
+    raise SystemExit("ECS에서는 S3_BUCKET과 API_KEY가 둘 다 있어야 합니다.")
+s3 = ddb = None
+if S3_BUCKET:
+    # 클라이언트는 스레드 안전하다(resource는 아님). 저장은 대기 슬롯을 잡은 채 돌아서 그 시간도 ALB 유휴 제한 60초
+    # 안에 들어가야 한다: (MAX_QUEUE+1) × 최악 추론 + 최악 저장(호출 3번 × 시도 2번 × (연결 1초 + 읽기 2초)) ≤ 60초
+    _aws = {"region_name": os.getenv("AWS_REGION") or "ap-northeast-2",
+            "config": Config(connect_timeout=1, read_timeout=2, retries={"mode": "standard", "max_attempts": 2})}
+    s3, ddb = boto3.client("s3", **_aws), boto3.client("dynamodb", **_aws)
 INVALID_REQUEST_MESSAGE = "요청 형식이 올바르지 않습니다."
 LABELS = {
     "NAME": "[이름]", "ADDRESS": "[주소]", "RRN": "[주민등록번호]",
@@ -118,6 +143,35 @@ def set_request_id(request: Request, value) -> None:
     else:
         request.state.request_id = str(uuid.uuid4())
         raise ApiError(422, "INVALID_REQUEST_ID", "request_id는 UUID v4 형식이어야 합니다.")
+
+
+QUEUED_PATHS = ("/mask", "/mask/file")
+inflight = 0  # 이벤트 루프 스레드 하나에서만 바뀌어서 잠금이 필요 없다
+
+
+# log_request보다 먼저 등록해야 안쪽에서 돈다(나중에 등록한 미들웨어가 바깥) → 여기서 거절한 것도 요청 로그에 남는다.
+# 둘 다 본문을 읽기 전에 거절한다. 그래서 응답 request_id는 보낸 값이 아니라 서버가 새로 만든 값이다
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    global inflight
+    path = request.url.path
+    # 헤더는 latin-1로 풀려 들어와 아무 글자나 올 수 있다. compare_digest는 ASCII 밖 str에서 예외가 나서 바이트로 비교한다
+    if API_KEY and path != "/health" and not hmac.compare_digest(
+            request.headers.get("x-api-key", "").encode(), API_KEY.encode()):
+        return error_response(request, 401, "INVALID_API_KEY", "API 키가 없거나 올바르지 않습니다.")
+    if path not in QUEUED_PATHS:
+        return await call_next(request)
+    # 추론은 전용 스레드 하나에서 한 번에 하나씩이라 몰리면 대기 줄이 끝없이 길어진다(ALB가 60초에 끊어 504).
+    # 그 전에 거절해서 클라이언트가 다른 태스크로 다시 보내게 한다
+    if inflight > MAX_QUEUE:
+        resp = error_response(request, 503, "SERVER_BUSY", "요청이 많아 지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+        resp.headers["Retry-After"] = "2"
+        return resp
+    inflight += 1
+    try:
+        return await call_next(request)
+    finally:
+        inflight -= 1
 
 
 @app.middleware("http")
@@ -260,7 +314,7 @@ def mask_text(request: Request, text: str) -> dict:
     masked = apply_masks(text, entities)
     request.state.entity_counts = dict(Counter(e["type"] for e in entities))
     request.state.latency_ms = round((time.perf_counter() - start) * 1000)
-    return {
+    result = {
         "request_id": request.state.request_id,
         "status": "SUCCESS",
         "model_version": MODEL_VERSION,
@@ -271,6 +325,43 @@ def mask_text(request: Request, text: str) -> dict:
         "latency_ms": request.state.latency_ms,
         "created_at": utc_now(),
     }
+    if S3_BUCKET:
+        store(result)
+    return result
+
+
+def store(result: dict) -> None:
+    """성공한 요청만 기록한다(명세 3절). 원문은 어디에도 넣지 않는다.
+    ① DynamoDB에 PENDING으로 request_id를 차지 → ② S3에 마스킹본 → ③ 같은 기록을 SUCCESS로 덮어쓴다.
+    - 이미 SUCCESS인 id만 409다. 그래서 S3가 실패해 PENDING으로 남은 id는 같은 id로 다시 보내면 처리되고,
+      ①이 실제로는 성공했는데 응답만 늦어 SDK가 다시 보낸 경우도 자기 PENDING에 걸리지 않는다.
+    - S3보다 먼저 쓰는 이유: 순서를 바꾸면 이미 처리된 id로 다시 온 요청이 409를 받기 전에 원래 마스킹본을 덮어쓴다.
+    - 셋 다 PutItem이라 작업 역할 권한(PutItem·GetItem)을 늘리지 않는다."""
+    rid = result["request_id"]
+    key = f"masked/{result['created_at'][:10]}/{rid}.txt"  # 날짜는 UTC(created_at과 같은 기준)
+    item = {
+        "request_id": {"S": rid},
+        "status": {"S": result["status"]},
+        "char_count": {"N": str(result["char_count"])},
+        "entity_counts": {"M": {k: {"N": str(v)} for k, v in result["entity_counts"].items()}},
+        "model_version": {"S": result["model_version"]},
+        "latency_ms": {"N": str(result["latency_ms"])},
+        "created_at": {"S": result["created_at"]},
+        "s3_key": {"S": key},
+    }
+    try:
+        ddb.put_item(TableName=DDB_TABLE, Item={**item, "status": {"S": "PENDING"}},
+                     ConditionExpression="attribute_not_exists(request_id) OR #s = :pending",
+                     ExpressionAttributeNames={"#s": "status"},  # status는 DynamoDB 예약어
+                     ExpressionAttributeValues={":pending": {"S": "PENDING"}})
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        raise ApiError(409, "DUPLICATE_REQUEST_ID", "이미 처리된 request_id입니다.")
+    s3.put_object(Bucket=S3_BUCKET, Key=key, Body=result["masked_text"].encode("utf-8"),
+                  ContentType="text/plain; charset=utf-8")
+    # ponytail: 같은 id가 동시에 두 번 오면 둘 다 PENDING을 지나 나중 것이 이긴다. 클라이언트가 id를 재사용하는 버그라 막지 않는다
+    ddb.put_item(TableName=DDB_TABLE, Item=item)
 
 
 class MaskRequest(BaseModel):
@@ -305,5 +396,27 @@ async def mask_file(request: Request, file: UploadFile, request_id: str | None =
 @app.get("/results/{request_id}")
 def results(request_id: str, request: Request):
     set_request_id(request, request_id)
-    # S3·DynamoDB 저장은 배포 주에 붙인다. 그 전까지는 명세의 로컬 모드처럼 항상 404
-    raise ApiError(404, "RESULT_NOT_FOUND", "처리 기록이 없습니다.")
+    item = None
+    if S3_BUCKET:  # 로컬 모드는 기록이 없어서 항상 404(명세 0절)
+        # 방금 쓴 기록도 바로 보이게 강한 일관성으로 읽는다
+        item = ddb.get_item(TableName=DDB_TABLE, Key={"request_id": {"S": request_id}}, ConsistentRead=True).get("Item")
+    # 저장 중이거나 S3에서 실패해 PENDING으로 남은 기록은 성공 기록이 아니라서 없는 것으로 본다
+    if not item or item["status"]["S"] != "SUCCESS":
+        raise ApiError(404, "RESULT_NOT_FOUND", "처리 기록이 없습니다.")
+    try:
+        masked = s3.get_object(Bucket=S3_BUCKET, Key=item["s3_key"]["S"])["Body"].read().decode("utf-8")
+    except ClientError as exc:
+        # 30일 수명 주기로 지워졌으면 null(명세 3절). masked/ 목록 권한이 있어야 403 대신 NoSuchKey가 온다(infra/README)
+        if exc.response["Error"]["Code"] != "NoSuchKey":
+            raise
+        masked = None
+    return {
+        "request_id": request_id,
+        "status": item["status"]["S"],
+        "model_version": item["model_version"]["S"],
+        "masked_text": masked,
+        "entity_counts": {k: int(v["N"]) for k, v in item["entity_counts"]["M"].items()},
+        "char_count": int(item["char_count"]["N"]),
+        "latency_ms": int(item["latency_ms"]["N"]),
+        "created_at": item["created_at"]["S"],
+    }
