@@ -1,0 +1,2 @@
+# release_manifest.py · verify_release.py
+boto3>=1.35
