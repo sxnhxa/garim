@@ -76,5 +76,15 @@ def session():
     return boto3.Session(region_name=REGION)
 
 
+def scan_result(ecr, image_id: dict) -> dict:
+    """ECR 기본 스캔 결과. describe_images에는 결과가 안 붙는 경우가 있어서 describe_image_scan_findings로 본다."""
+    try:
+        r = ecr.describe_image_scan_findings(repositoryName=ECR_REPO, imageId=image_id, maxResults=1)
+    except ecr.exceptions.ScanNotFoundException:
+        return {"status": "NONE", "severity_counts": {}}
+    counts = r.get("imageScanFindings", {}).get("findingSeverityCounts", {})
+    return {"status": r["imageScanStatus"]["status"], "severity_counts": dict(sorted(counts.items()))}
+
+
 def dump(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True) + "\n"

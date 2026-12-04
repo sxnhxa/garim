@@ -22,7 +22,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 from release_lib import (API_KEY_PARAM, ECR_REPO, EXEC_ROLE, MODEL_PREFIX, MODEL_SUMS, ROOT, TASK_ROLE, dump, git,
-                         git_ok, load_env, parse_sums, session)
+                         git_ok, load_env, parse_sums, scan_result, session)
 
 PASS, FAIL, WARN, SKIP = "PASS", "FAIL", "WARN", "SKIP"
 
@@ -75,8 +75,8 @@ def check_image(c, m, sess):
     c.add("image: ECR에 digest 있음", PASS, f"{img['digest'][:19]}…")
     c.ok("image: 태그가 같은 digest", img["tag"] in d.get("imageTags", []),
          img["tag"], f"태그 {img['tag']}가 다른 이미지로 옮겨짐 (태그 덮어쓰기?)")
-    scan = d.get("imageScanStatus", {}).get("status")
-    counts = d.get("imageScanFindingsSummary", {}).get("findingSeverityCounts", {})
+    sr = scan_result(ecr, {"imageDigest": img["digest"]})
+    scan, counts = sr["status"], sr["severity_counts"]
     if scan != "COMPLETE":
         c.add("scan: 취약점 스캔", FAIL, f"스캔 상태 {scan}")
     elif counts.get("CRITICAL", 0):

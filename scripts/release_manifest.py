@@ -14,7 +14,7 @@ import json
 import sys
 from datetime import datetime, timezone
 
-from release_lib import (ECR_REPO, MODEL_PREFIX, MODEL_SUMS, ROOT, dump, git, git_ok, load_env, parse_sums,
+from release_lib import (ECR_REPO, scan_result, MODEL_PREFIX, MODEL_SUMS, ROOT, dump, git, git_ok, load_env, parse_sums,
                          session, sha256_text, strip_arn, strip_registry)
 
 
@@ -61,10 +61,8 @@ def image_info(sess, tag: str) -> dict:
         "digest": img["imageDigest"],
         "pushed_at": img["imagePushedAt"].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "size_mb": round(img["imageSizeInBytes"] / 1024 / 1024, 1),
-        "scan": {"status": img.get("imageScanStatus", {}).get("status", "NONE")},
     }
-    counts = img.get("imageScanFindingsSummary", {}).get("findingSeverityCounts", {})
-    info["scan"]["severity_counts"] = dict(sorted(counts.items()))
+    info["scan"] = scan_result(ecr, {"imageDigest": img["imageDigest"]})
     return info
 
 
