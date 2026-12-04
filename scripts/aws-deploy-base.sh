@@ -67,11 +67,22 @@ say "보안 그룹"
 ALB_SG=$(ensure_sg "$ALB_SG_NAME" "GARIM ALB - HTTP 80 from allowed IPs only")
 TASK_SG=$(ensure_sg "$TASK_SG_NAME" "GARIM ECS tasks - port 8000 from ALB SG only")
 
-clear_ingress "$ALB_SG"
-IFS=',' read -r -a CIDRS <<< "$ALLOWED_CIDRS"
-for cidr in "${CIDRS[@]}"; do
+# 규칙을 지우기 전에 전부 검사한다(잘못된 값으로 지우기만 하고 멈추면 아무도 접속 못 함)
+IFS=',' read -r -a RAW <<< "$ALLOWED_CIDRS"
+CIDRS=()
+for cidr in "${RAW[@]}"; do
   cidr=$(echo "$cidr" | tr -d '[:space:]')
-  [[ "$cidr" =~ ^[0-9]+(\.[0-9]+){3}/32$ ]] || { echo "ALLOWED_CIDRS는 /32만 받습니다: $cidr"; exit 1; }
+  [ -n "$cidr" ] || continue
+  if ! [[ "$cidr" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/32$ ]] \
+     || (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 || BASH_REMATCH[3] > 255 || BASH_REMATCH[4] > 255 )); then
+    echo "ALLOWED_CIDRS에 잘못된 값이 있어 아무것도 바꾸지 않았습니다 (x.x.x.x/32 형식만): ${cidr:0:40}"; exit 1
+  fi
+  CIDRS+=("$cidr")
+done
+[ "${#CIDRS[@]}" -gt 0 ] || { echo "ALLOWED_CIDRS가 비어 있습니다"; exit 1; }
+
+clear_ingress "$ALB_SG"
+for cidr in "${CIDRS[@]}"; do
   aws ec2 authorize-security-group-ingress --group-id "$ALB_SG" \
     --ip-permissions "IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=$cidr,Description=garim-allowed}]" >/dev/null
 done
