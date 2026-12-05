@@ -47,3 +47,18 @@ AWS 배포 설정 (담당: 김승하)
 - `AdministratorAccess`, 태그 `Project=garim`. 액세스 키는 김승하 Mac의 `garim` 프로필에만 저장 (`AWS_PROFILE=garim scripts/aws-setup.sh`)
 - **발표 후 자원 정리(#20) 때 가장 마지막에 삭제**합니다 (액세스 키 → 정책 분리 → 사용자 삭제)
 
+## 배포 선행 자원 (14주차, #36)
+
+`AWS_PROFILE=garim scripts/aws-deploy-base.sh`로 만듭니다. 시간당 요금이 없는 것만 먼저 만들고, ALB·Task Definition·Service는 이미지가 나온 뒤 만듭니다. 결정 사항은 #32.
+
+| 자원 | 이름 | 설정 |
+| --- | --- | --- |
+| 보안 그룹 | `garim-alb-sg` | HTTP 80, `.env` `ALLOWED_CIDRS`(팀원·교수님·발표장 /32)에서만. 다시 실행하면 규칙을 지우고 다시 넣음 |
+| 보안 그룹 | `garim-task-sg` | 8000, `garim-alb-sg`에서 오는 것만 (Task 공인 IP로 직접 접속 불가) |
+| 게이트웨이 엔드포인트 | S3, DynamoDB | 기본 VPC 라우팅 테이블, 무료 |
+| ECS 클러스터 | `garim` | FARGATE·FARGATE_SPOT, Container Insights 끔(추가 요금) |
+| SSM 파라미터 | `/garim/api-key` | SecureString, ASCII 43자. 실행 역할만 `ssm:GetParameters` ([policies/task-execution-role.json](policies/task-execution-role.json)) → Task Definition `secrets`로 `API_KEY` 주입 |
+
+- 키 값은 스크립트가 출력하지 않습니다. 팀원에게 줄 때는 본인 터미널에서 `aws ssm get-parameter --name /garim/api-key --with-decryption --query Parameter.Value --output text`로 보고 직접 전달 (git·카톡 X)
+- 비용은 [docs/cost-estimate.md](../docs/cost-estimate.md)
+
