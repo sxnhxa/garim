@@ -2,7 +2,8 @@
 
 학습: garim-train `notebooks/train_v1.ipynb` (라벨 O, B/I-NAME, B/I-ADDRESS, max_len 160).
 토큰 라벨 → 글자 구간 변환은 노트북 `to_spans`와 같다. 그래야 valid 지표가 API에서도 같은 뜻이다.
-torch·transformers는 v1일 때만 import한다(v0만 띄우는 사람은 안 깔아도 된다).
+기준선(공개 NER)도 같은 클래스로 돌린다. 다른 점은 창 크기뿐이다(app/main.py BASELINE_*).
+torch·transformers는 v1·기준선일 때만 import한다(v0만 띄우는 사람은 안 깔아도 된다).
 """
 import functools
 import hashlib
@@ -97,8 +98,9 @@ def to_spans(text: str, tokens: list[tuple[int, int, str]]) -> list[dict]:
 
 
 class NerModel:
-    def __init__(self, model_dir: Path, sums_file: Path):
+    def __init__(self, model_dir: Path, sums_file: Path, window: int = WINDOW, stride: int = STRIDE):
         self.sha256 = verify(model_dir, sums_file)
+        self.window, self.stride = window, stride
         import torch
         from transformers import AutoModelForTokenClassification, AutoTokenizer
         from transformers.utils import logging as hf_logging
@@ -131,7 +133,7 @@ class NerModel:
         return self._worker.submit(self._predict, text).result()
 
     def _predict(self, text: str) -> list[dict]:
-        enc = self.tok(model_input(text, self._single, self._alone), max_length=WINDOW, stride=STRIDE, truncation=True, padding=True,
+        enc = self.tok(model_input(text, self._single, self._alone), max_length=self.window, stride=self.stride, truncation=True, padding=True,
                        return_overflowing_tokens=True, return_offsets_mapping=True, return_tensors="pt")
         with self._torch.inference_mode():
             # 학습 때 모델에 넣은 것과 같은 두 칸만 넣는다
