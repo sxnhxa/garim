@@ -15,7 +15,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [ -f .env ]; then set -a; . ./.env; set +a; fi
+# .env에서는 이 스크립트가 쓰는 값만 읽는다(#42 리뷰). 통째로 source하면 .env의 MAX_QUEUE·AWS_PROFILE 등이
+# 명령줄 값을 덮어쓴다. 명령줄 환경 변수가 있으면 그게 우선
+env_get() {
+  [ -f .env ] || return 0
+  LC_ALL=C sed -n "s/^[[:space:]]*$1[[:space:]]*=//p" .env | tail -1 | tr -d '\r' \
+    | LC_ALL=C sed -E "s/^[[:space:]]*['\"]?//; s/['\"]?[[:space:]]*$//"
+}
+ALLOWED_CIDRS="${ALLOWED_CIDRS:-$(env_get ALLOWED_CIDRS)}"
 : "${ALLOWED_CIDRS:?.env에 ALLOWED_CIDRS를 넣으세요 (쉼표로 구분한 x.x.x.x/32 목록)}"
 REGION="${AWS_REGION:-ap-northeast-2}"
 export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION" AWS_PAGER=""

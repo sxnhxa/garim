@@ -49,7 +49,7 @@ WAF_MODE=count AWS_PROFILE=garim bash scripts/aws-deploy-up.sh v1-33e6153 --yes 
 AWS_PROFILE=garim bash scripts/aws-deploy-down.sh --yes                     # 끄기
 ```
 
-- 켤 때마다 **ALB 주소가 바뀝니다** → UI `.env`의 `GARIM_API_URL` 갱신
+- 켤 때마다 **ALB 주소가 바뀝니다** → 저장소 루트 `.env`의 `GARIM_API_URL` 갱신 (`ui/.env`는 만들지 않기: 있으면 UI가 루트 `.env`를 안 읽음)
 - 기본값: Task 2개, 자동 확장 2~6(CPU 50%), `MAX_QUEUE=4`, WAF IP당 5분 300건 차단 (#32). 환경 변수로 바꿀 수 있음(스크립트 머리말)
 - 끄기는 보안 그룹·클러스터·ECR·SSM 키·Task Definition·로그·S3·DynamoDB를 남깁니다. 발표 후 전체 정리는 #20
 

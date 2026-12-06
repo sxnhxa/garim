@@ -20,6 +20,7 @@ export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION" AWS_PAGER=""
 CLUSTER=garim; SERVICE=garim; TG=garim-tg; ALB=garim-alb; WAF=garim-waf
 
 say() { printf '\n== %s\n' "$*"; }
+LEFT=()   # 다시 시도 후에도 남은 자원 (#42 리뷰: 실패해도 "삭제"로 나오면 요금이 계속 나감)
 run() {
   if [ "$DRY" = "1" ]; then printf '  [DRY] aws %s\n' "$(printf '%q ' "$@" | sed -E 's/[0-9]{12}/<account>/g' | cut -c1-200)"
   else aws "$@"; fi
@@ -74,7 +75,9 @@ TG_ARN=$(aws elbv2 describe-target-groups --names $TG --query 'TargetGroups[0].T
 if [ "$TG_ARN" != "None" ]; then
   # ALB가 완전히 지워져야 지울 수 있음
   for i in 1 2 3 4 5 6; do run elbv2 delete-target-group --target-group-arn "$TG_ARN" 2>/dev/null && break; sleep 10; done
-  echo "삭제"
+  if [ "$DRY" != "1" ] && [ "$(aws elbv2 describe-target-groups --names $TG --query 'length(TargetGroups)' --output text 2>/dev/null || echo 0)" != "0" ]; then
+    echo "!! 삭제 실패: 아직 남아 있음"; LEFT+=("대상 그룹 $TG")
+  else echo "삭제"; fi
 else echo "없음"; fi
 
 say "WAF: $WAF"
@@ -86,9 +89,17 @@ if [ "$WAF_ID" != "None" ]; then
     run wafv2 delete-web-acl --name $WAF --scope REGIONAL --id "$WAF_ID" --lock-token "$LOCK" 2>/dev/null && break
     sleep 10
   done
-  echo "삭제"
+  if [ "$DRY" != "1" ] && [ "$(aws wafv2 list-web-acls --scope REGIONAL --query "WebACLs[?Name=='$WAF'].Id | [0]" --output text)" != "None" ]; then
+    echo "!! 삭제 실패: 아직 남아 있음 (Web ACL 월 요금 계속)"; LEFT+=("WAF $WAF")
+  else echo "삭제"; fi
 else echo "없음"; fi
 
+if [ "${#LEFT[@]}" -gt 0 ]; then
+  say "덜 꺼짐"
+  printf '  남은 것: %s\n' "${LEFT[@]}"
+  echo "  잠시 뒤 다시 실행하거나 콘솔에서 확인: AWS_PROFILE=garim bash scripts/aws-deploy-down.sh --yes"
+  exit 1
+fi
 say "꺼짐"
 echo "남은 것(무료·사용량 과금): 보안 그룹, 클러스터, ECR 이미지, SSM 키, Task Definition, 로그, S3, DynamoDB"
 echo "다시 켜기: AWS_PROFILE=garim bash scripts/aws-deploy-up.sh <태그> --yes  (ALB 주소가 바뀜 → UI .env 갱신)"

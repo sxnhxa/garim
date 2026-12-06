@@ -8,7 +8,7 @@
   image    ECR에 그 digest가 있고, 태그가 같은 digest를 가리킴
   scan     ECR 스캔 완료, CRITICAL 0 (HIGH는 경고)
   taskdef  (있으면) 이미지를 digest로 고정, MODEL_VERSION, 1 vCPU·2GB, API_KEY는 SSM /garim/api-key,
-           S3_BUCKET 있음, initProcessEnabled, 헬스 체크, 역할 이름
+           S3_BUCKET 있음, initProcessEnabled, 헬스 체크, 역할 이름, MAX_QUEUE 1~4
   health   (--health-url) /health의 model_version·model_sha256 = manifest
 
 사용:
@@ -112,10 +112,10 @@ def check_task_def(c, m, sess):
          f"startPeriod {hc.get('startPeriod') if hc else '-'}", "헬스 체크 없음 또는 startPeriod < 60")
     roles = (td.get("executionRoleArn", "").endswith(f"/{EXEC_ROLE}"), td.get("taskRoleArn", "").endswith(f"/{TASK_ROLE}"))
     c.ok("taskdef: 역할", all(roles), f"{EXEC_ROLE} · {TASK_ROLE}", "실행 역할·작업 역할 이름이 다름")
-    if env.get("MAX_QUEUE"):
-        c.add("taskdef: MAX_QUEUE", PASS, env["MAX_QUEUE"])
-    else:
-        c.add("taskdef: MAX_QUEUE", WARN, "없음 → 코드 기본값 6 (#32: 배포는 4)")
+    # (N+1) × 최악 추론 8초 + 최악 저장 18초 ≤ ALB 유휴 60초 → 1~4 (#30, #32 6번). 없으면 코드 기본값 6이라 FAIL
+    q = env.get("MAX_QUEUE", "")
+    c.ok("taskdef: MAX_QUEUE 1~4", q.isdigit() and 1 <= int(q) and (int(q) + 1) * 8 + 18 <= 60,
+         q, f"{q or '없음(코드 기본값 6)'} → 끝 요청이 503이 아니라 ALB 504로 끊김 (#32: 1~4)")
 
 
 def check_health(c, m, url):

@@ -15,7 +15,7 @@
 #
 # 먼저 있어야 하는 것: scripts/aws-setup.sh(역할·로그 그룹·ECR), scripts/aws-deploy-base.sh(보안 그룹·클러스터·API 키),
 #   ECR에 이미지 태그, .env의 S3_BUCKET. 다시 실행하면 있는 자원은 그대로 두고 Task Definition 새 리비전으로 Service를 갱신.
-set -euo pipefail
+set -eEuo pipefail
 cd "$(dirname "$0")/.."
 
 TAG="${1:-}"; CONFIRM="${2:-}"
@@ -25,12 +25,23 @@ if [ "$DRY" != "1" ] && [ "$CONFIRM" != "--yes" ]; then
   echo "실제로 켜려면 --yes를 붙이세요 (시간당 요금 발생). 미리 보기는 DRY_RUN=1"; exit 1
 fi
 
-if [ -f .env ]; then set -a; . ./.env; set +a; fi
+# .env에서는 이 스크립트가 쓰는 값만 읽는다(#42 리뷰). 통째로 source하면 .env의 MAX_QUEUE·AWS_PROFILE 등이
+# 명령줄 값을 덮어쓴다. 명령줄 환경 변수가 있으면 그게 우선
+env_get() {
+  [ -f .env ] || return 0
+  LC_ALL=C sed -n "s/^[[:space:]]*$1[[:space:]]*=//p" .env | tail -1 | tr -d '\r' \
+    | LC_ALL=C sed -E "s/^[[:space:]]*['\"]?//; s/['\"]?[[:space:]]*$//"
+}
+S3_BUCKET="${S3_BUCKET:-$(env_get S3_BUCKET)}"
 : "${S3_BUCKET:?.env에 S3_BUCKET}"
 REGION="${AWS_REGION:-ap-northeast-2}"
 export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION" AWS_PAGER=""
 DESIRED="${DESIRED:-2}"; AS_MIN="${AS_MIN:-2}"; AS_MAX="${AS_MAX:-6}"; CPU_TARGET="${CPU_TARGET:-50}"
 MAX_QUEUE="${MAX_QUEUE:-4}"; WAF_MODE="${WAF_MODE:-block}"; WAF_RATE_LIMIT="${WAF_RATE_LIMIT:-300}"
+# (MAX_QUEUE+1) × 최악 추론 8초 + 최악 저장 18초 ≤ ALB 유휴 60초 (#30, #32 6번) → 1~4만. 넘으면 끝 요청이 503이 아니라 504
+if ! [[ "$MAX_QUEUE" =~ ^[0-9]+$ ]] || (( MAX_QUEUE < 1 || (MAX_QUEUE + 1) * 8 + 18 > 60 )); then
+  echo "MAX_QUEUE=${MAX_QUEUE}는 쓸 수 없습니다: (N+1)×8+18 ≤ 60초가 되도록 1~4 (#32)"; exit 1
+fi
 NAME=garim; CLUSTER=garim; SERVICE=garim; TG=garim-tg; ALB=garim-alb; WAF=garim-waf
 LOG_GROUP=/ecs/garim; API_KEY_PARAM=/garim/api-key; PORT=8000
 
@@ -45,6 +56,10 @@ run() {
   fi
 }
 mask() { sed -E 's/[0-9]{12}/<account>/g'; }
+# 중간에 멈추면(예: services-stable 10분 초과) 이미 만든 ALB·Task가 켜진 채 남는다 → 끄는 방법을 알려 준다
+if [ "$DRY" != "1" ]; then
+  trap 'echo; echo "!! 중간에 멈췄습니다. 이미 만든 ALB·WAF·Task가 켜져 있을 수 있습니다 (시간당 요금)."; echo "   원인 확인 후 끄기: AWS_PROFILE=garim bash scripts/aws-deploy-down.sh --yes"' ERR
+fi
 
 say "확인"
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
@@ -122,7 +137,12 @@ CUR=$( [ "$DRY" = "1" ] && echo None || aws wafv2 get-web-acl-for-resource --res
 if [ "$CUR" != "$WAF" ]; then
   # 새 ALB·Web ACL은 바로 연결이 안 될 때가 있어 몇 번 다시 시도
   for i in 1 2 3 4 5 6; do run wafv2 associate-web-acl --web-acl-arn "$WAF_ARN" --resource-arn "$ALB_ARN" >/dev/null 2>&1 && break; sleep 10; done
-  echo "ALB에 연결"
+  # 다시 시도가 전부 실패했을 수 있으니 실제 연결 상태로 확인 (#42 리뷰: 안 붙었는데 "연결"로 나오면 IP당 제한 없이 열림)
+  if [ "$DRY" != "1" ]; then
+    CUR=$(aws wafv2 get-web-acl-for-resource --resource-arn "$ALB_ARN" --query 'WebACL.Name' --output text 2>/dev/null || echo None)
+    [ "$CUR" = "$WAF" ] || { echo "WAF가 ALB에 연결되지 않았습니다 (현재: $CUR)"; false; }
+  fi
+  if [ "$DRY" = "1" ]; then echo "ALB에 연결 (DRY: 연결 확인은 실제 실행 때)"; else echo "ALB에 연결 (확인됨)"; fi
 fi
 
 say "Task Definition: $NAME"
@@ -194,5 +214,5 @@ echo
 echo "다음:"
 echo "  AWS_PROFILE=garim python scripts/release_manifest.py --tag $TAG --task-def $NAME:$TD_REV"
 echo "  AWS_PROFILE=garim python scripts/verify_release.py releases/$TAG.json --health-url http://$DNS --write"
-echo "  UI: ui/.env의 GARIM_API_URL=http://$DNS"
+echo "  UI: 저장소 루트 .env의 GARIM_API_URL=http://$DNS (ui/.env는 만들지 않기: 있으면 루트 .env를 안 읽음)"
 echo "  끝나면: AWS_PROFILE=garim bash scripts/aws-deploy-down.sh --yes"
