@@ -2,7 +2,8 @@
 # GARIM 끄기 (#16, #32): 시간당 요금이 나가는 것만 지웁니다.
 #
 #   지움   : 자동 확장 → ECS Service(Task) → 리스너 → ALB → 대상 그룹 → WAF
-#   남김   : 보안 그룹 · 클러스터 · ECR 이미지 · SSM API 키 · Task Definition · 로그 · S3 · DynamoDB (모두 무료 또는 사용량 과금)
+#   남김   : 보안 그룹 · 클러스터 · ECR 이미지 · SSM API 키 · Task Definition · 로그 · S3 · DynamoDB ·
+#            대시보드 · 로그 지표 필터 · SNS 주제 (모두 무료 또는 사용량 과금). 알람은 지움(ALB를 가리켜서)
 #   발표 후 전체 정리는 #20 (이 스크립트 + 남긴 것까지)
 #
 # 사용:
@@ -41,6 +42,10 @@ h = (datetime.now(timezone.utc) - c).total_seconds() / 3600
 print(f"ALB가 켜져 있던 시간: {h:.1f}시간 → ALB+WAF 약 ${h * 0.043:.2f} (Task 비용은 별도, docs/cost-estimate.md)")
 PY
 fi
+
+say "알람 삭제 (대시보드는 마지막 그래프를 보여 주게 남김)"
+# 알람은 지워진 ALB를 가리키게 되므로 지운다. 실패해도 요금과 무관해서 끄기는 계속
+bash scripts/aws-monitoring.sh --delete-alarms | LC_ALL=C sed -nE '/^(삭제|없음)/p' || echo "알람 삭제 실패 (요금 영향 없음): bash scripts/aws-monitoring.sh --delete-alarms"
 
 say "자동 확장 해제"
 if aws application-autoscaling describe-scalable-targets --service-namespace ecs \
@@ -101,5 +106,5 @@ if [ "${#LEFT[@]}" -gt 0 ]; then
   exit 1
 fi
 say "꺼짐"
-echo "남은 것(무료·사용량 과금): 보안 그룹, 클러스터, ECR 이미지, SSM 키, Task Definition, 로그, S3, DynamoDB"
+echo "남은 것(무료·사용량 과금): 보안 그룹, 클러스터, ECR 이미지, SSM 키, Task Definition, 로그, S3, DynamoDB, 대시보드·지표 필터·SNS"
 echo "다시 켜기: AWS_PROFILE=garim bash scripts/aws-deploy-up.sh <태그> --yes  (ALB 주소가 바뀜 → UI .env 갱신)"

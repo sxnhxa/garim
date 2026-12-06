@@ -202,7 +202,7 @@ run application-autoscaling put-scaling-policy --service-namespace ecs --scalabl
   --target-tracking-scaling-policy-configuration "{\"TargetValue\":$CPU_TARGET,\"PredefinedMetricSpecification\":{\"PredefinedMetricType\":\"ECSServiceAverageCPUUtilization\"},\"ScaleOutCooldown\":60,\"ScaleInCooldown\":300}" >/dev/null
 echo "설정"
 
-if [ "$DRY" = "1" ]; then say "DRY_RUN 끝 (아무것도 안 만듦)"; exit 0; fi
+if [ "$DRY" = "1" ]; then say "DRY_RUN 끝 (아무것도 안 만듦, 실제로 켜면 끝에 aws-monitoring.sh로 대시보드·알람 갱신)"; exit 0; fi
 
 say "Service 안정화 대기 (이미지 받기 + 모델 적재, 몇 분)"
 aws ecs wait services-stable --cluster $CLUSTER --services $SERVICE && echo "안정화"
@@ -210,6 +210,12 @@ DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" --query 
 say "켜짐"
 echo "ALB 주소: http://$DNS   (허용 IP에서만 접속, 공유 시 레포·카톡에 올리지 않기)"
 curl -s --max-time 5 "http://$DNS/health" || echo "(/health 응답 없음: 이 PC IP가 ALLOWED_CIDRS에 있는지 확인)"
+echo
+# ALB·대상 그룹 차원이 켤 때마다 바뀌어서 대시보드·알람을 새 ALB 기준으로 다시 만든다 (#17)
+say "모니터링 갱신"
+if ! bash scripts/aws-monitoring.sh; then
+  echo "!! 모니터링 갱신 실패 (서비스는 켜져 있음). 다시: AWS_PROFILE=garim bash scripts/aws-monitoring.sh"
+fi
 echo
 echo "다음:"
 echo "  AWS_PROFILE=garim python scripts/release_manifest.py --tag $TAG --task-def $NAME:$TD_REV"
