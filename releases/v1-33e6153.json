@@ -1,0 +1,93 @@
+{
+  "created_at": "2026-12-04T11:31:23Z",
+  "git": {
+    "api_dirty": null,
+    "commit": "33e61539dae9f39118c3fdce34a69c2a309efabd",
+    "on_origin_main": true,
+    "short": "33e6153"
+  },
+  "image": {
+    "digest": "sha256:26a31c59965f0a9dac97e5cbd07fb343f6019a0c911d58b369026ca7ecd868e1",
+    "pushed_at": "2026-12-04T11:30:36Z",
+    "repository": "garim",
+    "scan": {
+      "severity_counts": {
+        "HIGH": 14,
+        "LOW": 5,
+        "MEDIUM": 22
+      },
+      "status": "COMPLETE"
+    },
+    "size_mb": 592.8,
+    "tag": "v1-33e6153"
+  },
+  "model": {
+    "files": [
+      "config.json",
+      "metrics.json",
+      "model.safetensors",
+      "tokenizer.json",
+      "tokenizer_config.json"
+    ],
+    "model_safetensors_sha256": "4276eab495b5ff772e3b1881addb5271de7f7cc304b30d2913c6710d602793cf",
+    "sha256_short": "4276eab495b5",
+    "sha256sums_sha256": "370960e0303ce8a88c170fb89ac7d98b3c9fef470640ba5086089f2ecaae231f",
+    "train_data": {
+      "sha256_short": {
+        "train.jsonl": "655eb4a3f0b1",
+        "valid.jsonl": "3fea01330194"
+      },
+      "version": "train-v1"
+    }
+  },
+  "model_version": "v1",
+  "release": "v1-33e6153",
+  "schema": 1,
+  "task_definition": null,
+  "verification": {
+    "at": "2026-12-04T11:31:26Z",
+    "checks": [
+      {
+        "check": "git: origin/main에 있는 커밋",
+        "detail": "33e6153",
+        "status": "PASS"
+      },
+      {
+        "check": "model: manifest = 커밋의 model-v1.sha256",
+        "detail": "4276eab495b5",
+        "status": "PASS"
+      },
+      {
+        "check": "model: 커밋의 model-v1.sha256 = S3 SHA256SUMS",
+        "detail": "5개 파일 일치",
+        "status": "PASS"
+      },
+      {
+        "check": "image: ECR에 digest 있음",
+        "detail": "sha256:26a31c59965f…",
+        "status": "PASS"
+      },
+      {
+        "check": "image: 태그가 같은 digest",
+        "detail": "v1-33e6153",
+        "status": "PASS"
+      },
+      {
+        "check": "scan: CRITICAL 0",
+        "detail": "{\"HIGH\": 14, \"LOW\": 5, \"MEDIUM\": 22}",
+        "status": "WARN"
+      },
+      {
+        "check": "taskdef",
+        "detail": "manifest에 Task Definition 없음 (등록 뒤 --task-def로 다시 만들기)",
+        "status": "SKIP"
+      },
+      {
+        "check": "health",
+        "detail": "배포 뒤 --health-url로 확인",
+        "status": "SKIP"
+      }
+    ],
+    "result": "PASS"
+  }
+}
