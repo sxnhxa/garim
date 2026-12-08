@@ -1,0 +1,266 @@
+{
+  "started_kst": "2026-12-08T21:12:37+09:00",
+  "runs": 5,
+  "results": {
+    "300자": {
+      "chars": 300,
+      "rows": [
+        {
+          "at": "2026-12-08T21:12:38+09:00",
+          "status": 200,
+          "roundtrip_s": 0.403,
+          "latency_ms": 157,
+          "request_id": "548ba1bf-f955-4ca6-a69b-d5063f1bb97f",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:38+09:00",
+          "status": 200,
+          "roundtrip_s": 0.21,
+          "latency_ms": 135,
+          "request_id": "56ebb19d-6199-4382-8276-be3bf90872b0",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:38+09:00",
+          "status": 200,
+          "roundtrip_s": 0.317,
+          "latency_ms": 176,
+          "request_id": "8ba47eb2-6b04-457e-bf1f-4c7a0c346150",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:38+09:00",
+          "status": 200,
+          "roundtrip_s": 0.218,
+          "latency_ms": 137,
+          "request_id": "d9489009-44ab-4e03-9ed7-fc3419be32c9",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:39+09:00",
+          "status": 200,
+          "roundtrip_s": 0.302,
+          "latency_ms": 157,
+          "request_id": "fc8f3dbe-75e7-448f-9aed-1c6f6f6242d5",
+          "error": null
+        }
+      ],
+      "summary": {
+        "proc_median_s": 0.157,
+        "proc_min_s": 0.135,
+        "proc_max_s": 0.176,
+        "roundtrip_median_s": 0.302,
+        "extra_max_s": 0.246
+      }
+    },
+    "1,000자": {
+      "chars": 1000,
+      "rows": [
+        {
+          "at": "2026-12-08T21:12:39+09:00",
+          "status": 200,
+          "roundtrip_s": 0.747,
+          "latency_ms": 667,
+          "request_id": "db844868-d1e9-450f-82f3-4357b779c451",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:40+09:00",
+          "status": 200,
+          "roundtrip_s": 0.827,
+          "latency_ms": 733,
+          "request_id": "5a738e1b-4bf3-4854-8346-f67b5bd2ae6e",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:41+09:00",
+          "status": 200,
+          "roundtrip_s": 0.717,
+          "latency_ms": 629,
+          "request_id": "b6c2e8e6-50fb-4149-be49-e95c55a48d22",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:42+09:00",
+          "status": 200,
+          "roundtrip_s": 0.855,
+          "latency_ms": 747,
+          "request_id": "fcca8433-e641-40e4-b894-0d3392f04df3",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:42+09:00",
+          "status": 200,
+          "roundtrip_s": 0.705,
+          "latency_ms": 622,
+          "request_id": "e692892d-3c68-486a-8ae4-62c7cdb7a580",
+          "error": null
+        }
+      ],
+      "summary": {
+        "proc_median_s": 0.667,
+        "proc_min_s": 0.622,
+        "proc_max_s": 0.747,
+        "roundtrip_median_s": 0.747,
+        "extra_max_s": 0.108
+      }
+    },
+    "2,000자": {
+      "chars": 2000,
+      "rows": [
+        {
+          "at": "2026-12-08T21:12:44+09:00",
+          "status": 200,
+          "roundtrip_s": 1.419,
+          "latency_ms": 1328,
+          "request_id": "2a134cde-479e-4779-9b5c-dd26ae0cc20f",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:45+09:00",
+          "status": 200,
+          "roundtrip_s": 1.181,
+          "latency_ms": 1099,
+          "request_id": "148e892d-2777-4bb6-8e9c-7c8afbca2002",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:46+09:00",
+          "status": 200,
+          "roundtrip_s": 1.275,
+          "latency_ms": 1188,
+          "request_id": "60f4e5bc-8307-471f-97f8-aea7fe6e8a9f",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:48+09:00",
+          "status": 200,
+          "roundtrip_s": 1.193,
+          "latency_ms": 1066,
+          "request_id": "f0635d9c-c6d9-4f21-8855-0568a2afa1df",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:49+09:00",
+          "status": 200,
+          "roundtrip_s": 1.238,
+          "latency_ms": 1147,
+          "request_id": "70db3e62-47b4-4b4a-b1b4-1d56d113f818",
+          "error": null
+        }
+      ],
+      "summary": {
+        "proc_median_s": 1.147,
+        "proc_min_s": 1.066,
+        "proc_max_s": 1.328,
+        "roundtrip_median_s": 1.238,
+        "extra_max_s": 0.127
+      }
+    },
+    "5,000자": {
+      "chars": 5000,
+      "rows": [
+        {
+          "at": "2026-12-08T21:12:52+09:00",
+          "status": 200,
+          "roundtrip_s": 3.023,
+          "latency_ms": 2941,
+          "request_id": "fd0c6724-5370-4f91-a658-372887a523e4",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:55+09:00",
+          "status": 200,
+          "roundtrip_s": 3.359,
+          "latency_ms": 3203,
+          "request_id": "ff8c5058-5298-40f7-9b58-490c9d9cd7c8",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:12:58+09:00",
+          "status": 200,
+          "roundtrip_s": 3.013,
+          "latency_ms": 2860,
+          "request_id": "707f329c-5c7a-453a-b85a-c83db6ef00d0",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:13:03+09:00",
+          "status": 200,
+          "roundtrip_s": 4.599,
+          "latency_ms": 4413,
+          "request_id": "9281ea14-29e2-4506-b1de-63af6d23e642",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:13:07+09:00",
+          "status": 200,
+          "roundtrip_s": 4.17,
+          "latency_ms": 3941,
+          "request_id": "d02157da-4438-4544-b7e5-7f7b5821495b",
+          "error": null
+        }
+      ],
+      "summary": {
+        "proc_median_s": 3.203,
+        "proc_min_s": 2.86,
+        "proc_max_s": 4.413,
+        "roundtrip_median_s": 3.359,
+        "extra_max_s": 0.229
+      }
+    },
+    "5,000자 최악(한자만)": {
+      "chars": 5000,
+      "rows": [
+        {
+          "at": "2026-12-08T21:13:14+09:00",
+          "status": 200,
+          "roundtrip_s": 6.842,
+          "latency_ms": 6668,
+          "request_id": "a79265a2-aef0-49c7-94da-016de423e7d1",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:13:20+09:00",
+          "status": 200,
+          "roundtrip_s": 5.962,
+          "latency_ms": 5802,
+          "request_id": "8f8b6e86-b2e2-408c-ae95-c8b683f3d4c9",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:13:26+09:00",
+          "status": 200,
+          "roundtrip_s": 6.561,
+          "latency_ms": 6383,
+          "request_id": "73095fe0-60d8-4254-bb55-85601b16ec17",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:13:33+09:00",
+          "status": 200,
+          "roundtrip_s": 6.312,
+          "latency_ms": 5995,
+          "request_id": "0d40d87e-9493-49fb-a43f-e5f6b157892d",
+          "error": null
+        },
+        {
+          "at": "2026-12-08T21:13:40+09:00",
+          "status": 200,
+          "roundtrip_s": 7.614,
+          "latency_ms": 7359,
+          "request_id": "89d50ec0-a059-45af-a881-e7d609355898",
+          "error": null
+        }
+      ],
+      "summary": {
+        "proc_median_s": 6.383,
+        "proc_min_s": 5.802,
+        "proc_max_s": 7.359,
+        "roundtrip_median_s": 6.561,
+        "extra_max_s": 0.317
+      }
+    }
+  }
+}

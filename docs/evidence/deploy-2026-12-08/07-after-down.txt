@@ -1,0 +1,18 @@
+확인 22:21:21 KST
+ECS 서비스(ACTIVE/DRAINING): 0
+ECS 실행 중 Task: 0
+ALB: 0
+대상 그룹: 0
+WAF 웹 ACL(REGIONAL): 0
+자동 확장 대상: 0
+CloudWatch 알람: 0
+퍼블릭 IP가 붙은 네트워크 인터페이스: 0
+탄력적 IP: 2
+NAT 게이트웨이(available): 0
+실행 중 EC2 인스턴스: 0
+SageMaker 엔드포인트: 0
+--- 남겨 둔 것(무료·사용량 과금)
+대시보드: garim
+ECS 클러스터: ACTIVE
+
+탄력적 IP 2개: ALB가 관리하던 IP(ServiceManaged=alb, autoRelease=true, 요청자 elasticloadbalancing.amazonaws.com) → 22:24:28 확인 때 0개 (ALB 삭제 후 약 3분 20초 뒤 자동 반납)

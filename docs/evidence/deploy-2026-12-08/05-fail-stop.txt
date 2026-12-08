@@ -1,0 +1,3 @@
+중지 요청 21:47:35 task <task-id>
+DEACTIVATING	STOPPED	GARIM 장애 테스트: Task 강제 중지
+응답 21:47:35
