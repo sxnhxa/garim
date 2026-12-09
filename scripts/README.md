@@ -24,6 +24,7 @@ AWS_PROFILE=garim python scripts/verify_release.py releases/$TAG.json
 # 3) 켜기 (Task Definition 등록 · Service · 모니터링까지)
 AWS_PROFILE=garim bash scripts/aws-deploy-up.sh $TAG --yes
 # 4) 켠 뒤 검증: Task Definition + 떠 있는 모델(/health). FAIL이면 쓰지 않고 끄기
+#    커밋은 태그 v1-<커밋>에서 읽는다. 빌드 뒤 main이 바뀌어도 HEAD가 아니라 이미지를 빌드한 커밋이 기록됨
 AWS_PROFILE=garim python scripts/release_manifest.py --tag $TAG --task-def garim:<리비전>
 AWS_PROFILE=garim python scripts/verify_release.py releases/$TAG.json --health-url http://<ALB 주소> --write
 ```

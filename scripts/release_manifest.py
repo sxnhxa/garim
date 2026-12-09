@@ -11,6 +11,7 @@
 """
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -91,11 +92,14 @@ def task_def_info(sess, family_rev: str) -> dict:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tag", required=True, help="ECR 이미지 태그 (예: v1-33e6153)")
-    ap.add_argument("--commit", default="HEAD", help="이미지를 빌드한 Git 커밋 (기본 HEAD)")
+    ap.add_argument("--commit", help="이미지를 빌드한 Git 커밋 (기본: 태그 v1-<커밋>의 커밋, 태그에 없으면 HEAD)")
     ap.add_argument("--model-version", default="v1", choices=["v0", "v1"])
     ap.add_argument("--task-def", help="Task Definition family:revision (등록한 뒤에)")
     ap.add_argument("--out", help="저장 경로 (기본 releases/<태그>.json)")
     a = ap.parse_args()
+    # 켠 뒤 manifest는 빌드보다 나중에 만들어서 HEAD가 빌드 커밋이 아닐 수 있다(12/8: 33e6153 이미지에 19f3eac가 기록됨)
+    m = re.fullmatch(r"v\d+-([0-9a-f]{7,40})", a.tag)
+    a.commit = a.commit or (m.group(1) if m else "HEAD")
 
     env = load_env()
     sess = session()
