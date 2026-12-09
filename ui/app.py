@@ -105,6 +105,8 @@ mark { color: var(--ink); padding: 1px 2px; border-radius: 3px 3px 0 0; }
     width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; display: flex !important; align-items: center; justify-content: flex-end;
     opacity: 1 !important; transform: none !important; visibility: visible !important; background: transparent !important; border: none; z-index: 2; padding-right: 14px; color: var(--accent); }
 [class*="st-key-copybar"] [data-testid="stCode"]:hover { background: var(--bg); }
+/* 1.6x 툴팁은 body 바로 아래에 그려져 막대 왼쪽을 가리므로 숨긴다 */
+body:has([class*="st-key-copybar"] [data-testid="stTooltipHoverTarget"]:hover) [data-testid="stTooltipContent"] { display: none !important; }
 
 /* 버튼 */
 .stButton button { border-radius: 8px; font-size: 14px; font-weight: 600; }
