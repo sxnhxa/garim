@@ -23,11 +23,11 @@ def env_get(name: str) -> str:
 SUBS = [
     (r"[\w.-]+\.elb\.amazonaws\.com", "<ALB>"),
     (r"[\w.-]+\.dkr\.ecr\.[\w-]+\.amazonaws\.com", "<ECR>"),
-    (r"\b\d{12}\b", "<account>"),
+    (r"(?<![\d.])\d{12}(?![\d.])", "<account>"),  # 소수점 숫자(13011.123456789012)는 건드리지 않음
     (r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b", "<ip>"),
     (r"\b(sg|subnet|vpc|vpce|eni|igw|rtb|acl)-[0-9a-f]{8,17}\b", r"\1-<id>"),
-    (r"\b[0-9a-f]{32}\b", "<task-id>"),  # ECS Task ID
-    (r"\b[0-9a-f]{16}\b", "<id>"),  # ALB · 대상 그룹 ARN 끝
+    (r"(?<![\w.])[0-9a-f]{32}(?![\w.])", "<task-id>"),  # ECS Task ID
+    (r"(?<![\w.])[0-9a-f]{16}(?![\w.])", "<id>"),  # ALB · 대상 그룹 ARN 끝
     (r"[\w.+-]+@[\w-]+\.[\w.-]+", "<email>"),
 ]
 
