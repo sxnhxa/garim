@@ -1,0 +1,12 @@
+# 켜기 전 verify — 2026-12-08 21:06 KST
+$ AWS_PROFILE=garim python scripts/verify_release.py releases/v1-33e6153.json
+PASS  git: origin/main에 있는 커밋                     33e6153
+PASS  model: manifest = 커밋의 model-v1.sha256       4276eab495b5
+PASS  model: 커밋의 model-v1.sha256 = S3 SHA256SUMS  5개 파일 일치
+PASS  image: ECR에 digest 있음                       sha256:26a31c59965f…
+PASS  image: 태그가 같은 digest                        v1-33e6153
+WARN  scan: CRITICAL 0                            {"HIGH": 14, "LOW": 5, "MEDIUM": 22}
+SKIP  taskdef                                     manifest에 Task Definition 없음 (등록 뒤 --task-def로 다시 만들기)
+SKIP  health                                      배포 뒤 --health-url로 확인
+
+결과: PASS (v1-33e6153)

@@ -21,6 +21,8 @@ data/
 *.jsonl
 *.parquet
 *.csv
+# 배포 증빙의 측정 기록(시각·상태 코드·응답 시간만, 문장 없음)은 올린다
+!docs/evidence/**/*.csv
 
 # ===== Python =====
 __pycache__/

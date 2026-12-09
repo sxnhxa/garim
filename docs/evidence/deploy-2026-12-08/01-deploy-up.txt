@@ -1,0 +1,65 @@
+[21:07:17] 
+[21:07:17] == 확인
+[21:07:19] arn:aws:iam::<account>:user/garim-admin
+[21:07:23] 이미지: garim:v1-33e6153 → garim@sha256:26a31c59965f…
+[21:07:23] 서브넷: 2개 (ap-northeast-2a, ap-northeast-2c) · Task 2개 · 자동 확장 2~6 (CPU 50%) · MAX_QUEUE 4 · WAF count 300/5분
+[21:07:23] 
+[21:07:23] == 대상 그룹: garim-tg
+[21:07:24] 생성 (ip 대상, /health 10초 간격, healthy 2)
+[21:07:25] 
+[21:07:25] == ALB: garim-alb
+[21:07:27] 생성 (요금 시작). 사용 가능해질 때까지 대기…
+[21:09:31] 리스너 HTTP 80 → garim-tg
+[21:09:31] 
+[21:09:31] == WAF: garim-waf (count, IP당 5분 300건)
+[21:09:33] 생성
+[21:10:09] ALB에 연결 (확인됨)
+[21:10:09] 
+[21:10:09] == Task Definition: garim
+[21:10:09] 등록: garim:1 (1 vCPU · 2GB, digest 고정, API_KEY는 SSM, MAX_QUEUE=4)
+[21:10:09] 
+[21:10:09] == ECS Service: garim
+[21:10:12] 생성 (가용 영역 2곳, 서킷 브레이커·자동 롤백, 헬스 체크 유예 120초)
+[21:10:12] 
+[21:10:12] == 자동 확장: 2~6, CPU 50%
+[21:10:14] 설정
+[21:10:14] 
+[21:10:14] == Service 안정화 대기 (이미지 받기 + 모델 적재, 몇 분)
+[21:11:31] 안정화
+[21:11:31] 
+[21:11:31] == 켜짐
+[21:11:31] ALB 주소: http://<ALB>   (허용 IP에서만 접속, 공유 시 레포·카톡에 올리지 않기)
+[21:11:31] {"status":"ok","model_loaded":true,"model_version":"v1","model_sha256":"4276eab495b5"}
+[21:11:31] 
+[21:11:31] == 모니터링 갱신
+[21:11:31] 
+[21:11:31] == 확인
+[21:11:32] arn:aws:iam::<account>:user/garim-admin
+[21:11:32] 
+[21:11:32] == 로그 지표 필터: /ecs/garim → GARIM
+[21:11:33]   garim-success → SuccessCount
+[21:11:33]   garim-error → ErrorCount
+[21:11:34]   garim-busy → BusyCount
+[21:11:35]   garim-latency → LatencyMs
+[21:11:35] 
+[21:11:35] == SNS: garim-alerts
+[21:11:36] 주제 준비
+[21:11:36] ALERT_EMAIL이 없어 구독은 건너뜀 (.env에 ALERT_EMAIL=… 넣고 다시 실행)
+[21:11:36] 
+[21:11:36] == ALB 확인
+[21:11:37] 켜져 있음 → 대시보드 전체 + 알람
+[21:11:37] 
+[21:11:37] == 알람 (5xx > 5%, p95 > 10초, 잠정값)
+[21:11:38]   garim-5xx-rate
+[21:11:38]   garim-p95-latency
+[21:11:38] 
+[21:11:38] == 대시보드: garim
+[21:11:41] 저장 (위젯 10개)
+[21:11:41] 보기: CloudWatch 콘솔 → 대시보드 → garim (서울 리전)
+[21:11:41] 
+[21:11:41] 다음:
+[21:11:41]   AWS_PROFILE=garim python scripts/release_manifest.py --tag v1-33e6153 --task-def garim:1
+[21:11:41]   AWS_PROFILE=garim python scripts/verify_release.py releases/v1-33e6153.json --health-url http://<ALB> --write
+[21:11:41]   UI: 저장소 루트 .env의 GARIM_API_URL=http://<ALB> (ui/.env는 만들지 않기: 있으면 루트 .env를 안 읽음)
+[21:11:41]   끝나면: AWS_PROFILE=garim bash scripts/aws-deploy-down.sh --yes
+끝 21:11:41 종료코드 

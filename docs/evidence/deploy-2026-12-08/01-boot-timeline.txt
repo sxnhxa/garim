@@ -1,0 +1,11 @@
+# 기동 시간 — 5초마다 조회해 바뀐 순간만 기록 (KST)
+# service[상태 running desired] tasks[개수 lastStatus healthStatus] targets[개수 대상 그룹 상태]
+21:07:23  service[None] tasks[-] targets[-]
+21:07:31  service[None] tasks[-] targets[]
+21:10:16  service[ACTIVE	0	2] tasks[-] targets[]
+21:10:32  service[ACTIVE	0	2] tasks[ 2 PROVISIONING UNKNOWN ] targets[]
+21:10:41  service[ACTIVE	0	2] tasks[ 2 PENDING UNKNOWN ] targets[]
+21:11:06  service[ACTIVE	0	2] tasks[ 2 ACTIVATING UNKNOWN ] targets[]
+21:11:15  service[ACTIVE	0	2] tasks[ 2 ACTIVATING UNKNOWN ] targets[ 2 initial ]
+21:11:23  service[ACTIVE	2	2] tasks[ 2 RUNNING UNKNOWN ] targets[ 2 healthy ]
+21:11:23  (healthy 2개, 감시 끝)

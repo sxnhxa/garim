@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-12-04T11:31:23Z",
+  "created_at": "2026-12-08T12:12:17Z",
   "git": {
     "api_dirty": null,
     "commit": "33e61539dae9f39118c3fdce34a69c2a309efabd",
@@ -43,9 +43,31 @@
   "model_version": "v1",
   "release": "v1-33e6153",
   "schema": 1,
-  "task_definition": null,
+  "task_definition": {
+    "cpu": "1024",
+    "environment": {
+      "AWS_REGION": "ap-northeast-2",
+      "DDB_TABLE": "garim-requests",
+      "MAX_QUEUE": "4",
+      "MODEL_VERSION": "v1",
+      "S3_BUCKET": "<set>"
+    },
+    "execution_role": "garim-task-execution-role",
+    "family": "garim",
+    "health_check": true,
+    "image": "garim@sha256:26a31c59965f0a9dac97e5cbd07fb343f6019a0c911d58b369026ca7ecd868e1",
+    "init_process_enabled": true,
+    "memory": "2048",
+    "revision": 1,
+    "secrets": {
+      "API_KEY": "/garim/api-key"
+    },
+    "start_period": 60,
+    "stop_timeout": 120,
+    "task_role": "garim-task-role"
+  },
   "verification": {
-    "at": "2026-12-04T11:31:26Z",
+    "at": "2026-12-08T12:12:21Z",
     "checks": [
       {
         "check": "git: origin/main에 있는 커밋",
@@ -78,14 +100,69 @@
         "status": "WARN"
       },
       {
-        "check": "taskdef",
-        "detail": "manifest에 Task Definition 없음 (등록 뒤 --task-def로 다시 만들기)",
-        "status": "SKIP"
+        "check": "taskdef: 이미지 digest 고정",
+        "detail": "garim@sha256:…",
+        "status": "PASS"
       },
       {
-        "check": "health",
-        "detail": "배포 뒤 --health-url로 확인",
-        "status": "SKIP"
+        "check": "taskdef: MODEL_VERSION",
+        "detail": "v1",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: 1 vCPU · 2GB",
+        "detail": "1024 · 2048",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: API_KEY는 SSM",
+        "detail": "/garim/api-key",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: API_KEY를 환경 변수로 넣지 않음",
+        "detail": "",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: S3_BUCKET 있음",
+        "detail": "",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: initProcessEnabled",
+        "detail": "",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: 헬스 체크 · startPeriod ≥ 60",
+        "detail": "startPeriod 60",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: 역할",
+        "detail": "garim-task-execution-role · garim-task-role",
+        "status": "PASS"
+      },
+      {
+        "check": "taskdef: MAX_QUEUE 1~4",
+        "detail": "4",
+        "status": "PASS"
+      },
+      {
+        "check": "health: model_loaded",
+        "detail": "",
+        "status": "PASS"
+      },
+      {
+        "check": "health: model_version",
+        "detail": "v1",
+        "status": "PASS"
+      },
+      {
+        "check": "health: model_sha256",
+        "detail": "4276eab495b5",
+        "status": "PASS"
       }
     ],
     "result": "PASS"
