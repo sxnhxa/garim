@@ -98,10 +98,15 @@ mark { color: var(--ink); padding: 1px 2px; border-radius: 3px 3px 0 0; }
 [class*="st-key-copybar"] code { visibility: hidden; }
 [class*="st-key-copybar"] [data-testid="stCode"]::before { content: "결과 복사하기"; position: absolute; left: 0; right: 0; top: 0; line-height: 38px;
     text-align: center; font-size: 14px; font-weight: 600; color: var(--accent); pointer-events: none; z-index: 1; }
-[class*="st-key-copybar"] [data-testid="stCode"] > div { position: static !important; opacity: 1 !important; }
-[class*="st-key-copybar"] [data-testid="stCodeCopyButton"] { position: absolute; top: 0; left: 0; min-width: 100% !important; min-height: 100% !important; display: flex !important; align-items: center; opacity: 1 !important; transform: none !important;
-    visibility: visible !important; background: transparent !important; border: none; justify-content: flex-end; z-index: 2; padding-right: 14px; color: var(--accent); }
-[class*="st-key-copybar"] [data-testid="stCodeCopyButton"]:hover { background: var(--bg) !important; }
+/* Streamlit 1.5x는 stCodeCopyButton, 1.6x부터는 툴바 버튼(stBaseButton-elementToolbar)이라 둘 다 잡는다 */
+[class*="st-key-copybar"] [data-testid="stCode"] > div, [class*="st-key-copybar"] [data-testid="stCode"] > div > div { position: static !important; opacity: 1 !important; visibility: visible !important; }
+[class*="st-key-copybar"] [data-testid="stElementToolbarButton"], [class*="st-key-copybar"] [data-testid="stTooltipHoverTarget"] { position: static !important; }
+[class*="st-key-copybar"] [data-testid="stCodeCopyButton"], [class*="st-key-copybar"] button[data-testid="stBaseButton-elementToolbar"] { position: absolute !important; top: 0; left: 0;
+    width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; display: flex !important; align-items: center; justify-content: flex-end;
+    opacity: 1 !important; transform: none !important; visibility: visible !important; background: transparent !important; border: none; z-index: 2; padding-right: 14px; color: var(--accent); }
+[class*="st-key-copybar"] [data-testid="stCode"]:hover { background: var(--bg); }
+/* 1.6x 툴팁은 body 바로 아래에 그려져 막대 왼쪽을 가리므로 숨긴다 */
+body:has([class*="st-key-copybar"] [data-testid="stTooltipHoverTarget"]:hover) [data-testid="stTooltipContent"] { display: none !important; }
 
 /* 버튼 */
 .stButton button { border-radius: 8px; font-size: 14px; font-weight: 600; }
